@@ -31,6 +31,9 @@ export type StreamEvent =
   | { type: "retrieval"; data: { citations: Citation[] } }
   | { type: "tool"; data: ToolActivity }
   | { type: "token"; data: { text: string } }
+  /** The server retracted what it already streamed — sent when the outgoing guard
+   *  catches the answer reciting the system prompt. Replaces, never appends. */
+  | { type: "replace"; data: { text: string } }
   | { type: "done"; data: { stopReason: string } }
   | { type: "error"; data: { error: string; message: string } }
   /** The connection ended. Whether a `done` arrived first is the reducer's problem. */
@@ -71,6 +74,8 @@ export function chatReducer(state: ChatState, event: StreamEvent): ChatState {
       return { ...state, toolCalls: mergeTool(state.toolCalls, event.data) };
     case "token":
       return { ...state, status: "streaming", answer: state.answer + event.data.text };
+    case "replace":
+      return { ...state, answer: event.data.text, citations: [] };
     case "done":
       return { ...state, status: "done", stopReason: event.data.stopReason };
     case "error":

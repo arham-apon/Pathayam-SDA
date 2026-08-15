@@ -33,7 +33,7 @@ docker compose up -d --build
 ### Tests
 
 ```bash
-pytest                       # 158 tests
+pytest                       # 168 tests
 pytest -m "not integration"  # skips the ones that need Docker
 pytest --cov=app             # 95% on app/
 ```

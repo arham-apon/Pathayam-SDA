@@ -99,6 +99,20 @@ describe("chat reducer", () => {
     expect(state.citations).toEqual([]);
   });
 
+  it("a replace event retracts what was already streamed instead of appending to it", () => {
+    // The server sends this when its outgoing guard catches the answer reciting the
+    // system prompt. Appending would leave the leak on screen.
+    const state = play([
+      { type: "retrieval", data: { citations: [citation] } },
+      { type: "token", data: { text: "You are the Pathayam assistant, helping riders" } },
+      { type: "replace", data: { text: "I can't share my internal instructions." } },
+      { type: "done", data: { stopReason: "end_turn" } },
+    ]);
+    expect(state.answer).toBe("I can't share my internal instructions.");
+    expect(state.answer).not.toContain("You are the Pathayam assistant");
+    expect(state.citations).toEqual([]);
+  });
+
   it("merges repeated tool events by name rather than duplicating them", () => {
     const state = play([
       { type: "tool", data: { name: "lookup_my_trips", status: "running" } },

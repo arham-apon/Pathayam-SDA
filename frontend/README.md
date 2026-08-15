@@ -16,7 +16,7 @@ image takes it as a build argument rather than a runtime variable.
 ## Tests
 
 ```bash
-npm test          # 47 Vitest + Testing Library tests
+npm test          # 60 Vitest + Testing Library tests
 npm run e2e       # 12 Playwright tests, desktop and mobile
 npm run build     # production build, must be clean
 npm run typecheck
