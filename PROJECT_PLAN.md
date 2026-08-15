@@ -37,12 +37,12 @@ The base proposal is a competent microservices exercise. These additions are the
 | Streaming responses over SSE | D (Khan) | Real product behaviour, not a toy |
 | Saga orchestration with compensation (trip ↔ payment) | C (Taj) | The canonical distributed-transaction interview question |
 | Transactional outbox + idempotent consumers + dead-letter topic | B, C | Proves you know at-least-once delivery is not exactly-once |
-| CQRS read models fed by Kafka (Matching keeps its own driver projection) | C (Taj) | Removes synchronous coupling; the reason the system stays up |
+| CQRS read models fed by RabbitMQ (Matching keeps its own driver projection) | C (Taj) | Removes synchronous coupling; the reason the system stays up |
 | RS256 JWT with JWKS rotation + refresh-token rotation + header-spoofing defence | A (Asig) | Real auth, not `HS256` with a hardcoded secret |
 | Resilience4j circuit breakers, retries, rate limiting at the edge | A (Asig) | Failure isolation |
 | Optimistic locking to prevent double-assignment of a driver | C (Taj) | Shows you can reason about concurrency |
 | WebSocket/STOMP live location streaming | B (Utsho) | Real-time systems experience |
-| Testcontainers integration tests per service | all | Tests that actually exercise Postgres and Kafka |
+| Testcontainers integration tests per service | all | Tests that actually exercise Postgres and RabbitMQ |
 | Polyglot microservices (Java + Python) | D (Khan) | Demonstrates the actual point of service boundaries |
 
 ## 3. Technology stack
@@ -55,7 +55,7 @@ The base proposal is a competent microservices exercise. These additions are the
 | Frontend | Next.js 14 (App Router), TypeScript, Tailwind CSS | Owner: D |
 | Database | PostgreSQL 16, **one database per service** | Single container, 8 logical DBs |
 | Vector store | `pgvector` 0.7+ extension on `pathayam_rag` | HNSW index, cosine distance |
-| Messaging | Apache Kafka 3.7 (KRaft mode, no ZooKeeper) | 10 topics, frozen contract |
+| Messaging | RabbitMQ 3.13 (Management Plugin, AMQP 0-9-1) | 10 routing keys on `pathayam.events` exchange |
 | Cache / rate limiting | Redis 7 | Used only by the API Gateway |
 | Auth | JWT RS256 + JWKS endpoint | Refresh-token rotation |
 | Real-time | WebSocket (STOMP over SockJS) | Driver location → rider |
@@ -89,7 +89,7 @@ The base proposal is a competent microservices exercise. These additions are the
   (C)                (C)          (C)                         │
         └──────────────┬──────────────┘                       │
                        ▼                                      ▼
-               Apache Kafka (10 topics)              pgvector (pathayam_rag)
+               RabbitMQ 3.13 (pathayam.events exchange)    pgvector (pathayam_rag)
                        │
                Eureka Service Registry :8761  (A)
 
@@ -100,7 +100,7 @@ The base proposal is a competent microservices exercise. These additions are the
 **Communication rules (frozen):**
 
 - **Synchronous (REST):** client → Gateway → service. Service-to-service synchronous calls are *forbidden* except the two documented in [CONTRACTS.md](CONTRACTS.md) §6, both of which have a fallback.
-- **Asynchronous (Kafka):** every cross-service state change. This is what makes the four packages independent.
+- **Asynchronous (RabbitMQ):** every cross-service state change. Producers publish to the `pathayam.events` topic exchange with a routing key equal to the event name; each consumer service has its own durable queue bound to that exchange. This is what makes the four packages independent.
 - **Real-time (WebSocket):** driver location fan-out only.
 
 ## 5. Work division — and why it is dependency-free
@@ -109,9 +109,9 @@ Each package owns its services, its databases, its ports, and its tests. Nobody 
 
 Three mechanisms guarantee it:
 
-1. **Frozen contracts, written up front.** Every REST path, JSON body, Kafka topic, event schema, JWT claim set, error envelope, and money rule is fixed in this plan *before* anyone writes code. They are reproduced verbatim inside each package file, so nobody has to ask anyone else what a field is called.
+1. **Frozen contracts, written up front.** Every REST path, JSON body, RabbitMQ topic, event schema, JWT claim set, error envelope, and money rule is fixed in this plan *before* anyone writes code. They are reproduced verbatim inside each package file, so nobody has to ask anyone else what a field is called.
 2. **`dev` security mode.** Every service supports `pathayam.security.mode=dev`, which trusts `X-User-Id` / `X-User-Roles` headers directly instead of validating a JWT. So B, C, and D can run and test without A's Identity Service existing. In `docker-compose` the mode is `jwks` — real validation.
-3. **Kafka in, Kafka out.** No consumer ever calls a producer. Each package tests its consumers by publishing canned events onto an embedded/Testcontainers Kafka, and tests its producers by asserting on what lands in the topic. Neither test needs the other team's service.
+3. **Publish to the exchange, consume from your queue.** No consumer ever calls a producer. Each package tests its consumers by publishing canned events to an embedded/Testcontainers RabbitMQ exchange and asserting on what lands in the queue. Neither test needs the other team's service.
 
 | Package | Owner | Services | Ports | Databases |
 |---|---|---|---|---|
@@ -144,8 +144,8 @@ The user asked for a correctness check. These are real logical and implementatio
 | 7 | Rider and driver ratings are listed as features but no service owns them | An unassigned requirement is an unbuilt requirement. | `Trip Service` owns `trip_ratings` (one per trip per direction, immutable). It publishes `trip.rated`; Rider and Driver services keep denormalised aggregates. |
 | 8 | Gateway "applies basic authentication checks" and forwards to services | If only the gateway checks, then any pod that can reach a service internally can impersonate anyone by setting a header. Worse, if the gateway forwards a client-supplied `X-User-Id` it never strips, the client picks its own identity. **This is an authentication bypass.** | Defence in depth: the gateway **strips** all inbound `X-User-*` and `X-Correlation-Id` headers before setting its own, *and* every downstream service independently validates the JWT via JWKS. |
 | 9 | Eureka + Docker: services register with container-internal hostnames | The default registration uses the container hostname, which the host cannot resolve — a very common "it works in my IDE, breaks in Compose" failure. | Every service sets `eureka.instance.prefer-ip-address=true` and an explicit `eureka.instance.hostname`. Documented in every package file. |
-| 10 | No consumer-group discipline stated | Two services sharing a consumer group silently split the partitions between them, so each sees only half the events. Non-deterministic, and brutal to debug. | Frozen naming: every service uses `<service-name>-v1` as its group id, and no group is shared. |
-| 11 | Kafka topic auto-creation assumed | Auto-created topics get one partition and default replication; a typo in a topic name silently creates a new empty topic instead of failing. | `auto.create.topics.enable=false`; topics are created by an init step with declared partitions. Each package lists the topics it needs. |
+| 10 | No consumer-queue discipline stated | Two services sharing a queue silently split message delivery between them, so each sees only some of the events. Non-deterministic, and brutal to debug. | Each service declares its **own** durable queue, named `pathayam.<service>.<event>`, bound to the `pathayam.events` exchange. No queue is shared. |
+| 11 | Exchange/queue auto-creation assumed | Auto-created queues lack dead-letter configuration; a typo in a binding key silently creates an unbound queue. | Exchanges and queues are declared via Spring `@Configuration` AMQP `@Bean` declarations in each service, with `x-dead-letter-exchange` set on every queue. Verify on startup with `RabbitAdmin.declareExchange` / `declareQueue`. |
 | 12 | "Separate database per service" with no isolation mechanism | Sharing one Postgres user across "separate" databases means any service can read any other's tables — the coupling the rule exists to prevent. | 8 logical databases, **8 distinct DB users**, each granted only its own database. Cross-database queries are impossible by permission, not by convention. |
 | 13 | WebSocket traffic routed through Spring Cloud Gateway with no special config | Gateway needs an explicit `ws://` route; without it, the upgrade handshake 404s. And a scaled-out gateway without sticky sessions drops the connection on rebalance. | Explicit WebSocket route in package A, single gateway instance for the demo, documented as a known scaling limit. |
 | 14 | Driver-offer timeout has no owner | If Matching offers a ride and the driver never answers, nothing times it out. A service restart loses in-memory timers, so pending offers hang forever. | Offer expiry is a **database column** (`expires_at`), swept by a scheduled poller. Restart-safe by construction. |
@@ -163,7 +163,7 @@ Spring Boot           3.3.4
 Spring Cloud          2023.0.3
 PostgreSQL            16
 pgvector              0.7.x
-Apache Kafka          3.7 (KRaft)
+RabbitMQ              3.13
 Redis                 7
 Python                3.11
 FastAPI               0.115.x
@@ -207,7 +207,7 @@ pathayam/
 ├─ CONTRACTS.md
 ├─ infra/
 │  ├─ postgres/init.sql            # 8 databases + 8 users
-│  └─ kafka/create-topics.sh
+│  └─ rabbitmq/setup-exchanges-queues.sh
 ├─ services/
 │  ├─ service-registry/            # A
 │  ├─ api-gateway/                 # A
@@ -258,7 +258,7 @@ A package is done when all of the following are true:
 - [ ] Flyway migrations create the schema from empty; running them twice is a no-op.
 - [ ] Every endpoint in the package's contract returns the documented status codes, including the error cases.
 - [ ] Every listed edge case has a test that fails if the guard is removed.
-- [ ] Every Kafka producer has a test asserting the exact envelope on the topic; every consumer has a test driven by a canned envelope.
+- [ ] Every RabbitMQ producer has a test asserting the exact envelope published to the `pathayam.events` exchange; every consumer has a test driven by a canned envelope delivered to its queue.
 - [ ] Consumers are idempotent: replaying the same event twice changes nothing the second time, and there is a test proving it.
 - [ ] The service starts with `pathayam.security.mode=dev` and no other Pathayam service running.
 - [ ] `Dockerfile` builds; `/actuator/health` (or `/health`) returns 200.

@@ -1,0 +1,4 @@
+-------------------------------------------------------------------------------
+Test set: com.pathayam.rider.service.RideRequestServiceTest
+-------------------------------------------------------------------------------
+Tests run: 10, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 2.037 s -- in com.pathayam.rider.service.RideRequestServiceTest
