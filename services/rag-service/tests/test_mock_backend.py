@@ -68,6 +68,31 @@ def test_earnings_split_is_eighty_twenty():
     assert Decimal(body["platformCommission"]) == (Decimal(body["grossEarnings"]) * Decimal("0.20")).quantize(Decimal("0.01"))
 
 
+def test_cors_allows_the_frontend_origin():
+    """Without this the browser blocks every call from localhost:3000 and the frontend
+    only ever sees an opaque 'Failed to fetch'."""
+    response = client.get("/riders/me", headers={**as_(R1), "Origin": "http://localhost:3000"})
+    assert response.headers["access-control-allow-origin"] == "http://localhost:3000"
+
+
+def test_an_offer_expiry_is_stamped_on_read_not_at_import():
+    """A fixed timestamp baked in at module load is stale seconds later, and every UI
+    test would then see an expired offer and no card."""
+    from datetime import datetime
+
+    first = client.get("/matching/offers/mine", headers=as_(D1)).json()[0]
+    assert datetime.fromisoformat(first["expiresAt"].replace("Z", "+00:00")) > mock_backend._now()
+
+
+def test_reset_restores_the_seed_after_a_mutating_flow():
+    offer_id = client.get("/matching/offers/mine", headers=as_(D1)).json()[0]["offerId"]
+    assert client.post(f"/matching/offers/{offer_id}/accept", headers=as_(D1)).status_code == 200
+    assert client.get("/matching/offers/mine", headers=as_(D1)).json() == []
+
+    assert client.post("/__test__/reset").status_code == 204
+    assert len(client.get("/matching/offers/mine", headers=as_(D1)).json()) == 1
+
+
 def test_login_returns_the_frozen_token_shape():
     body = client.post("/auth/login", json={"email": "nusrat@example.com", "password": mock_backend.PASSWORD}).json()
     assert set(body) >= {"accessToken", "refreshToken", "tokenType", "expiresIn", "userId", "roles"}

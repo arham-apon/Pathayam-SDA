@@ -15,6 +15,7 @@ Failure modes for frontend error states and the tool-failure path:
 from __future__ import annotations
 
 import asyncio
+import copy
 import math
 import os
 from datetime import datetime, timedelta, timezone
@@ -23,6 +24,7 @@ from typing import Any
 from uuid import uuid4
 
 from fastapi import Body, FastAPI, Header, HTTPException, Query, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 RIDERS = {
@@ -149,6 +151,13 @@ async def scenario_middleware(request: Request, call_next):
     if scenario == "slow":
         await asyncio.sleep(6)
     return await call_next(request)
+
+
+# Added last so it wraps everything else: the browser needs the CORS headers on the
+# injected failure responses too, or a scenario=500 shows up in the frontend as an
+# opaque "Failed to fetch" instead of the 500 the test is trying to exercise.
+app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:3000"],
+                   allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 
 
 @app.exception_handler(HTTPException)
@@ -331,7 +340,11 @@ async def driver_earnings(from_: str | None = Query(default=None, alias="from"),
 @app.get("/matching/offers/mine")
 async def my_offers(x_user_id: str | None = Header(default=None, alias="X-User-Id")) -> list[dict[str, Any]]:
     uid = caller(x_user_id)
-    return [o for o in OFFERS.values() if o["driverId"] == uid]
+    # The expiry is stamped on read, not at import. A fixed timestamp baked in at module
+    # load is already stale fifteen seconds later, so every UI test would see an expired
+    # offer and no card. The real matching service only ever returns live offers too.
+    return [{**o, "expiresAt": _iso(_now() + timedelta(seconds=o["expiresInSeconds"]))}
+            for o in OFFERS.values() if o["driverId"] == uid]
 
 
 @app.post("/matching/offers/{offer_id}/accept")
@@ -435,3 +448,19 @@ async def mark_read(notification_id: str, x_user_id: str | None = Header(default
 @app.get("/health")
 async def health() -> dict[str, str]:
     return {"status": "UP"}
+
+
+_SEED = copy.deepcopy({"trips": TRIPS, "offers": OFFERS, "drivers": DRIVERS,
+                       "riders": RIDERS, "notifications": NOTIFICATIONS})
+
+
+@app.post("/__test__/reset", status_code=204, response_model=None)
+async def reset() -> None:
+    """Restore the seed. The state here is process-global and every accept, cancel or
+    status change mutates it, so a suite that runs more than once against one process
+    needs a way back to a known start."""
+    for name, store in (("trips", TRIPS), ("offers", OFFERS), ("drivers", DRIVERS),
+                        ("riders", RIDERS), ("notifications", NOTIFICATIONS)):
+        store.clear()
+        store.update(copy.deepcopy(_SEED[name]))
+    REQUESTS.clear()
