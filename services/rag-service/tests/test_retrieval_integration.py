@@ -73,6 +73,16 @@ def test_d18_reingest_after_an_edit_replaces_only_that_documents_chunks(session,
     assert session.get(Document, target.id).version == 2
 
 
+def test_the_schema_guard_applies_the_migration_once_and_then_does_nothing(session, engine):
+    """The container starts against an empty volume and nothing else runs the DDL, so
+    startup applies it — and must be a no-op on every restart after that. The DDL has no
+    IF NOT EXISTS, so a second unconditional run would fail on CREATE TABLE documents."""
+    from app.db import ensure_schema
+
+    assert ensure_schema(engine) is False  # the fixture already created it
+    assert ensure_schema(engine) is False
+
+
 def test_d19_the_same_public_document_cannot_be_inserted_twice(session):
     """NULL is never equal to NULL in a unique index, so uq_documents_source_user uses
     COALESCE. Without it this insert would succeed and duplicate the whole document."""

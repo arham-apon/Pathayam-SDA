@@ -9,6 +9,7 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "Pathayam",
   description: "Ride-sharing in Dhaka",
+  icons: { icon: "/favicon.svg" },
 };
 
 // Mobile-first: the demo runs on a projector at an awkward aspect ratio, and a layout

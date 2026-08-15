@@ -144,6 +144,21 @@ def strip_sql_comments(sql: str) -> str:
     return "\n".join(line.split("--", 1)[0] for line in sql.splitlines())
 
 
+def ensure_schema(engine=None) -> bool:
+    """Apply the migration if the schema is not there yet, and do nothing if it is.
+
+    Running it twice must be a no-op: the DDL has no IF NOT EXISTS (it is the frozen
+    schema from the contract), so the second start would fail on `CREATE TABLE
+    documents`. Returns True when the migration actually ran."""
+    engine = engine or get_engine()
+    with engine.connect() as connection:
+        present = connection.execute(text("SELECT to_regclass('public.chunks')")).scalar()
+    if present is not None:
+        return False
+    apply_migration(engine)
+    return True
+
+
 def apply_migration(engine=None) -> None:
     """Run 001_rag_init.sql. Splitting on ';' works because the migration has no
     function bodies or dollar-quoted strings."""

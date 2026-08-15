@@ -24,6 +24,9 @@ COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
 USER nextjs
 EXPOSE 3000
-HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=5 \
-  CMD wget -qO- http://localhost:3000/login > /dev/null || exit 1
+# 127.0.0.1, not localhost: busybox resolves localhost to ::1 first and the Next
+# standalone server binds IPv4 only, so the check fails forever on "connection refused"
+# while the app is perfectly healthy — and anything waiting on service_healthy hangs.
+HEALTHCHECK --interval=10s --timeout=5s --start-period=20s --retries=6 \
+  CMD wget -qO- http://127.0.0.1:3000/login > /dev/null || exit 1
 CMD ["node", "server.js"]

@@ -8,6 +8,7 @@ that the conversation exists.
 from __future__ import annotations
 
 import json
+import logging
 import uuid
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
@@ -24,7 +25,7 @@ from sqlalchemy.orm import Session
 
 from app.auth import Principal, current_principal, require_admin
 from app.config import get_settings
-from app.db import Chunk, Conversation, Message, get_session_factory
+from app.db import Chunk, Conversation, Message, ensure_schema, get_session_factory
 from app.embeddings import EMBED_DIM, MODEL_NAME, embed_query, get_model
 from app.errors import ApiError, install_error_handlers
 from app.generation import Assistant, build_citations
@@ -49,6 +50,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             "ANTHROPIC_API_KEY is not set. Copy .env.example to .env and fill it in; "
             "the service cannot generate answers without it.")
     get_model()  # loads the singleton and asserts the 384-dimension contract
+    # The container starts against an empty database on a fresh volume, and nothing else
+    # runs the DDL. Applying it here keeps `docker compose up` a single step; it is a
+    # no-op once the schema exists.
+    if ensure_schema():
+        logging.getLogger("uvicorn.error").info("Applied migrations/001_rag_init.sql")
     app.state.assistant = Assistant(backend=BackendClient())
     yield
 

@@ -1,0 +1,274 @@
+# Pathayam — full stack.
+#
+#   docker compose up -d --build
+#       Infrastructure plus Package D (RAG assistant + frontend). This is what runs
+#       today and what the assistant demo needs.
+#
+#   docker compose --profile platform up -d --build
+#       Adds the ten Java services from packages A, B and C. Their directories land in
+#       week 6; until then the profile keeps them out of the default `up` instead of
+#       failing the whole file on a missing build context.
+#
+# Every dependency uses `condition: service_healthy`, never a bare `depends_on`. A bare
+# depends_on waits for the container to start, not for the service to be ready, and a
+# RabbitMQ consumer that connects before the broker is listening crash-loops on boot.
+
+name: pathayam
+
+x-java-env: &java-env
+  PATHAYAM_SECURITY_MODE: jwks
+  EUREKA_URL: http://eureka:8761/eureka
+  RABBITMQ_HOST: rabbitmq
+  RABBITMQ_PORT: "5672"
+  RABBITMQ_USERNAME: pathayam
+  RABBITMQ_PASSWORD: pathayam
+  DB_HOST: postgres
+  DB_PORT: "5432"
+  SPRING_PROFILES_ACTIVE: docker
+
+x-java-health: &java-health
+  interval: 15s
+  timeout: 5s
+  retries: 10
+  start_period: 90s
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: postgres
+    ports: ["5432:5432"]
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  rabbitmq:
+    image: rabbitmq:3.13-management
+    environment:
+      RABBITMQ_DEFAULT_USER: pathayam
+      RABBITMQ_DEFAULT_PASS: pathayam
+    ports:
+      - "5672:5672"    # AMQP
+      - "15672:15672"  # management console
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 15
+      start_period: 30s
+
+  # One-shot: declares the exchanges, queues and bindings before any consumer connects.
+  rabbitmq-setup:
+    image: curlimages/curl:8.10.1
+    depends_on:
+      rabbitmq: {condition: service_healthy}
+    volumes:
+      - ./infra/rabbitmq:/infra:ro
+    entrypoint: ["sh", "/infra/setup-exchanges-queues.sh", "rabbitmq", "15672", "pathayam", "pathayam"]
+    restart: "no"
+
+  redis:
+    image: redis:7-alpine
+    ports: ["6379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # ----------------------------------------------------------------- package D
+
+  rag-service:
+    build:
+      context: ./services/rag-service
+    ports: ["8000:8000"]
+    depends_on:
+      postgres: {condition: service_healthy}
+    environment:
+      RAG_DATABASE_URL: postgresql+psycopg://pathayam_rag:pathayam_rag@postgres:5432/pathayam_rag
+      # jwks once the identity service is up; dev while running Package D alone.
+      PATHAYAM_SECURITY_MODE: ${PATHAYAM_SECURITY_MODE:-dev}
+      JWKS_URI: http://gateway:8080/auth/.well-known/jwks.json
+      BACKEND_BASE_URL: ${BACKEND_BASE_URL:-http://gateway:8080}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?set ANTHROPIC_API_KEY in .env before starting}
+      RAG_RATE_LIMIT_PER_MINUTE: "20"
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        # NEXT_PUBLIC_* is inlined into the client bundle at build time, so this is a
+        # build arg rather than a runtime environment variable.
+        NEXT_PUBLIC_API_BASE: ${NEXT_PUBLIC_API_BASE:-http://localhost:8080}
+    ports: ["3000:3000"]
+    depends_on:
+      rag-service: {condition: service_healthy}
+
+  # ----------------------------------------------------------------- packages A, B, C
+
+  eureka:
+    profiles: ["platform"]
+    build: {context: ./services/service-registry}
+    ports: ["8761:8761"]
+    environment: *java-env
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8761/actuator/health"]
+      <<: *java-health
+
+  identity:
+    profiles: ["platform"]
+    build: {context: ./services/identity-service}
+    ports: ["8081:8081"]
+    depends_on:
+      postgres: {condition: service_healthy}
+      eureka: {condition: service_healthy}
+      rabbitmq: {condition: service_healthy}
+    environment:
+      <<: *java-env
+      DB_NAME: pathayam_identity
+      DB_USERNAME: pathayam_identity
+      DB_PASSWORD: pathayam_identity
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8081/actuator/health"]
+      <<: *java-health
+
+  gateway:
+    profiles: ["platform"]
+    build: {context: ./services/api-gateway}
+    ports: ["8080:8080"]
+    depends_on:
+      eureka: {condition: service_healthy}
+      identity: {condition: service_healthy}
+    environment: *java-env
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/actuator/health"]
+      <<: *java-health
+
+  rider:
+    profiles: ["platform"]
+    build: {context: ./services/rider-service}
+    ports: ["8082:8082"]
+    depends_on:
+      postgres: {condition: service_healthy}
+      eureka: {condition: service_healthy}
+      rabbitmq: {condition: service_healthy}
+    environment:
+      <<: *java-env
+      DB_NAME: pathayam_rider
+      DB_USERNAME: pathayam_rider
+      DB_PASSWORD: pathayam_rider
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8082/actuator/health"]
+      <<: *java-health
+
+  driver:
+    profiles: ["platform"]
+    build: {context: ./services/driver-service}
+    ports: ["8083:8083"]
+    depends_on:
+      postgres: {condition: service_healthy}
+      eureka: {condition: service_healthy}
+      rabbitmq: {condition: service_healthy}
+    environment:
+      <<: *java-env
+      DB_NAME: pathayam_driver
+      DB_USERNAME: pathayam_driver
+      DB_PASSWORD: pathayam_driver
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8083/actuator/health"]
+      <<: *java-health
+
+  matching:
+    profiles: ["platform"]
+    build: {context: ./services/matching-service}
+    ports: ["8084:8084"]
+    depends_on:
+      postgres: {condition: service_healthy}
+      eureka: {condition: service_healthy}
+      rabbitmq: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    environment:
+      <<: *java-env
+      DB_NAME: pathayam_matching
+      DB_USERNAME: pathayam_matching
+      DB_PASSWORD: pathayam_matching
+      REDIS_HOST: redis
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8084/actuator/health"]
+      <<: *java-health
+
+  trip:
+    profiles: ["platform"]
+    build: {context: ./services/trip-service}
+    ports: ["8085:8085"]
+    depends_on:
+      postgres: {condition: service_healthy}
+      eureka: {condition: service_healthy}
+      rabbitmq: {condition: service_healthy}
+    environment:
+      <<: *java-env
+      DB_NAME: pathayam_trip
+      DB_USERNAME: pathayam_trip
+      DB_PASSWORD: pathayam_trip
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8085/actuator/health"]
+      <<: *java-health
+
+  payment:
+    profiles: ["platform"]
+    build: {context: ./services/payment-service}
+    ports: ["8086:8086"]
+    depends_on:
+      postgres: {condition: service_healthy}
+      eureka: {condition: service_healthy}
+      rabbitmq: {condition: service_healthy}
+    environment:
+      <<: *java-env
+      DB_NAME: pathayam_payment
+      DB_USERNAME: pathayam_payment
+      DB_PASSWORD: pathayam_payment
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8086/actuator/health"]
+      <<: *java-health
+
+  notification:
+    profiles: ["platform"]
+    build: {context: ./services/notification-service}
+    ports: ["8087:8087"]
+    depends_on:
+      postgres: {condition: service_healthy}
+      eureka: {condition: service_healthy}
+      rabbitmq: {condition: service_healthy}
+    environment:
+      <<: *java-env
+      DB_NAME: pathayam_notification
+      DB_USERNAME: pathayam_notification
+      DB_PASSWORD: pathayam_notification
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8087/actuator/health"]
+      <<: *java-health
+
+  websocket:
+    profiles: ["platform"]
+    build: {context: ./services/websocket-service}
+    ports: ["8088:8088"]
+    depends_on:
+      eureka: {condition: service_healthy}
+      rabbitmq: {condition: service_healthy}
+    environment: *java-env
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8088/actuator/health"]
+      <<: *java-health
+
+volumes:
+  postgres-data:
+  rabbitmq-data:
