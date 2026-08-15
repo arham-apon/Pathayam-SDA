@@ -1,0 +1,36 @@
+spring:
+  application.name: payment-service
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/pathayam_payment
+    username: ${DB_USER:postgres}
+    password: ${DB_PASSWORD:postgres}
+  jpa:
+    open-in-view: false
+    hibernate.ddl-auto: validate
+  flyway.enabled: true
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USER:guest}
+    password: ${RABBITMQ_PASSWORD:guest}
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    listener.simple.acknowledge-mode: manual
+    listener.simple.retry.enabled: true
+    listener.simple.retry.initial-interval: 1000ms
+    listener.simple.retry.multiplier: 2.0
+    listener.simple.retry.max-attempts: 3
+  jackson:
+    serialization.write-dates-as-timestamps: false
+server.port: 8087
+pathayam:
+  security:
+    mode: ${PATHAYAM_SECURITY_MODE:dev}
+    jwks-uri: ${JWKS_URI:http://localhost:8081/auth/.well-known/jwks.json}
+  rabbitmq.exchange: pathayam.events
+  rabbitmq.dlx: pathayam.events.dlx
+  payment:
+    surge-multiplier: ${PATHAYAM_PAYMENT_SURGE:1.0}
+    mock:
+      failure-rate-percent: ${PATHAYAM_PAYMENT_MOCK_FAILURE:0}
+      latency-ms: ${PATHAYAM_PAYMENT_MOCK_LATENCY:50}
