@@ -1,0 +1,40 @@
+# build
+target/
+build/
+node_modules/
+.next/
+dist/
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+.coverage
+coverage/
+htmlcov/
+test-results/
+playwright-report/
+.model-cache/
+
+# env & secrets
+.env
+.env.local
+*.pem
+*.key
+
+# IDE
+.idea/
+.vscode/
+*.iml
+
+# assistant tooling — must never reach the repository
+.claude/
+.cursor/
+.aider*
+CLAUDE.md
+*.chatlog
+transcripts/
+
+# os
+.DS_Store
+Thumbs.db
