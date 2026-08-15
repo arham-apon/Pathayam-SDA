@@ -137,11 +137,19 @@ def session_scope() -> Iterator[Session]:
         yield session
 
 
+def strip_sql_comments(sql: str) -> str:
+    """Line comments are stripped before splitting on ';' — several of them contain a
+    semicolon, and a naive split cuts a CREATE TABLE in half. Safe for this migration
+    because no string literal in it contains '--'."""
+    return "\n".join(line.split("--", 1)[0] for line in sql.splitlines())
+
+
 def apply_migration(engine=None) -> None:
-    """Run 001_rag_init.sql. Splitting on ';' is safe here because the migration has no
+    """Run 001_rag_init.sql. Splitting on ';' works because the migration has no
     function bodies or dollar-quoted strings."""
     engine = engine or get_engine()
-    statements = [s.strip() for s in MIGRATION.read_text(encoding="utf-8").split(";") if s.strip()]
+    sql = strip_sql_comments(MIGRATION.read_text(encoding="utf-8"))
+    statements = [s.strip() for s in sql.split(";") if s.strip()]
     with engine.begin() as connection:
         for statement in statements:
             connection.execute(text(statement))

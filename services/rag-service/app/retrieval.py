@@ -18,10 +18,16 @@ KEYWORD_CANDIDATES = 20
 RRF_K = 60
 TOP_K = 6
 CONTEXT_TOKEN_BUDGET = 3000
-# Below this cosine similarity a chunk is noise rather than a weak match. Tuned against
-# the corpus: real matches land above 0.3, unrelated text below 0.1. Lower it if a
-# legitimate query starts returning nothing.
-SIMILARITY_FLOOR = 0.15
+# Below this cosine similarity a chunk is noise rather than a weak match. Measured
+# against this corpus with all-MiniLM-L6-v2, top-1 similarity by query kind:
+#
+#   English questions the corpus answers   0.32 – 0.71
+#   Bengali questions the corpus answers   0.26 – 0.27   (the model is English-trained)
+#   gibberish and off-topic questions     -0.00 – 0.19
+#
+# 0.22 sits in the gap, so a Bengali question still retrieves and gibberish does not.
+# Re-measure and move it if the corpus or the embedding model changes.
+SIMILARITY_FLOOR = 0.22
 
 # ORDER BY the distance operator ascending — that is what uses the HNSW index. Ordering
 # by `1 - (embedding <=> :qvec)` descending returns the same rows and silently becomes a
