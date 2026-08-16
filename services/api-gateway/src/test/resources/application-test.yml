@@ -1,0 +1,34 @@
+spring:
+  cloud:
+    service-registry:
+      auto-registration:
+        enabled: false
+    discovery:
+      enabled: false
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+
+eureka:
+  client:
+    enabled: false
+    register-with-eureka: false
+    fetch-registry: false
+
+# Route URIs point at the WireMock / streaming backends started by the IT base
+# class instead of the Eureka `lb://` URIs used in production.
+IDENTITY_URI: http://localhost:18080
+RIDER_URI: http://localhost:18080
+DRIVER_URI: http://localhost:18080
+MATCHING_URI: http://localhost:18080
+TRIP_URI: http://localhost:18080
+PAYMENT_URI: http://localhost:18080
+NOTIFICATION_URI: http://localhost:18080
+ASSISTANT_URI: http://localhost:18081
+DRIVER_WS_URI: ws://localhost:18082
+
+pathayam:
+  security:
+    mode: jwks
+    jwks-uri: http://localhost:18080/auth/.well-known/jwks.json
