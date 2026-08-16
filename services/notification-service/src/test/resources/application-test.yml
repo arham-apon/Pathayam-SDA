@@ -1,0 +1,20 @@
+spring:
+  cloud:
+    service-registry:
+      auto-registration:
+        enabled: false
+    discovery:
+      enabled: false
+  rabbitmq:
+    listener:
+      simple:
+        acknowledge-mode: auto
+eureka:
+  client:
+    enabled: false
+    register-with-eureka: false
+    fetch-registry: false
+
+pathayam:
+  security:
+    mode: dev
