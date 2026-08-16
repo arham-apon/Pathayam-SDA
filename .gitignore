@@ -1,0 +1,26 @@
+# build
+target/
+build/
+node_modules/
+.next/
+dist/
+
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# OS
+.DS_Store
+
+# AI / chat transcripts — must never be committed (Plan §11.4)
+.claude/
+.cursor/
+.aider*
+CLAUDE.md
+*.chat.md
+
+# local env
+*.local.yml
+.env
+.env.local
