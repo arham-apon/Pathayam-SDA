@@ -165,7 +165,9 @@ async def handle_tool(name: str, tool_input: dict[str, Any], *, principal: Princ
         return {"trips": trips, "count": len(trips)}
 
     if name == "lookup_trip_status":
-        trip_id = str(tool_input.get("trip_id", "")).strip()
+        # `or ""` and not a default: the model sends an explicit null often enough, and
+        # `str(None)` is "None", which would go out as a real request for /trips/None.
+        trip_id = str(tool_input.get("trip_id") or "").strip()
         if not trip_id:
             return {"error": "bad_request", "message": "trip_id is required"}
         result = await backend.request("GET", f"/trips/{trip_id}", principal)

@@ -166,3 +166,115 @@ async def test_run_tool_records_duration_and_outcome():
     _, failed = await run_tool("lookup_trip_status", {"trip_id": a_trip_of(RIDER_B)},
                                principal=principal(RIDER_A), backend=backend())
     assert failed.ok is False
+
+
+# --------------------------------------------------------------------------- status mapping
+#
+# Every backend status has to become a tool *result*, never an exception: an exception
+# here aborts the whole chat turn, where a result is something the model can explain.
+
+def _client_returning(*responses: httpx.Response) -> BackendClient:
+    calls = {"n": 0}
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        response = responses[min(calls["n"], len(responses) - 1)]
+        calls["n"] += 1
+        return response
+
+    return BackendClient(base_url="http://backend", transport=httpx.MockTransport(handler))
+
+
+@pytest.mark.parametrize("status,expected", [
+    (401, "forbidden"), (403, "forbidden"), (404, "not_found"),
+    (400, "bad_request"), (422, "bad_request"), (500, "unavailable"), (503, "unavailable"),
+])
+async def test_every_backend_error_status_becomes_a_tool_result(status, expected):
+    client = _client_returning(httpx.Response(status, json={"message": "no"}))
+    result = await client.request("GET", "/trips/mine", principal(RIDER_A))
+    assert result == {"error": expected}
+
+
+async def test_a_204_becomes_an_ok_result_rather_than_a_json_decode_error():
+    client = _client_returning(httpx.Response(204))
+    assert await client.request("POST", "/trips/x/cancel", principal(RIDER_A)) == {"ok": True}
+
+
+async def test_a_200_with_an_empty_body_is_also_ok():
+    client = _client_returning(httpx.Response(200, content=b""))
+    assert await client.request("GET", "/trips/mine", principal(RIDER_A)) == {"ok": True}
+
+
+async def test_a_200_that_is_not_json_is_unavailable_not_a_crash():
+    """An HTML error page from a proxy in front of the backend lands here."""
+    client = _client_returning(httpx.Response(200, content=b"<html>gateway</html>",
+                                              headers={"content-type": "text/html"}))
+    assert await client.request("GET", "/trips/mine", principal(RIDER_A)) == {"error": "unavailable"}
+
+
+async def test_a_principal_without_a_token_or_roles_still_sends_its_identity():
+    seen: list[httpx.Request] = []
+
+    async def record(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"content": []})
+
+    client = BackendClient(base_url="http://backend", transport=httpx.MockTransport(record))
+    await handle_tool("lookup_my_trips", {}, principal=Principal(user_id=RIDER_A), backend=client)
+    assert seen[0].headers["X-User-Id"] == RIDER_A
+    assert "Authorization" not in seen[0].headers
+    assert "X-User-Roles" not in seen[0].headers
+
+
+# --------------------------------------------------------------------------- input coercion
+
+@pytest.mark.parametrize("limit", ["3", 3.0])
+async def test_a_limit_the_model_sent_as_a_string_or_float_is_coerced(limit):
+    result = await handle_tool("lookup_my_trips", {"limit": limit},
+                               principal=principal(RIDER_A), backend=backend())
+    assert len(result["trips"]) <= 3
+
+
+@pytest.mark.parametrize("limit", [None, "many", {}, []])
+async def test_an_unusable_limit_falls_back_to_the_default(limit):
+    result = await handle_tool("lookup_my_trips", {"limit": limit},
+                               principal=principal(RIDER_A), backend=backend())
+    assert result["count"] == len([t for t in mock_backend.TRIPS.values()
+                                   if t["riderId"] == RIDER_A])
+
+
+async def test_a_status_filter_is_passed_through_to_the_backend():
+    seen: list[httpx.Request] = []
+
+    async def record(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"content": []})
+
+    client = BackendClient(base_url="http://backend", transport=httpx.MockTransport(record))
+    await handle_tool("lookup_my_trips", {"status": "PAID"}, principal=principal(RIDER_A), backend=client)
+    assert "status=PAID" in str(seen[0].url)
+
+
+@pytest.mark.parametrize("tool_input", [{}, {"trip_id": ""}, {"trip_id": "   "}, {"trip_id": None}])
+async def test_lookup_trip_status_without_a_trip_id_is_a_bad_request(tool_input):
+    result = await handle_tool("lookup_trip_status", tool_input,
+                               principal=principal(RIDER_A), backend=backend())
+    assert result["error"] == "bad_request"
+
+
+async def test_a_none_tool_input_is_treated_as_an_empty_one():
+    result = await handle_tool("lookup_my_trips", None, principal=principal(RIDER_A), backend=backend())
+    assert "trips" in result
+
+
+async def test_estimate_fare_rejects_coordinates_that_are_not_numbers():
+    result = await handle_tool("estimate_fare",
+                               {"pickup_latitude": "north", "pickup_longitude": 90.4,
+                                "dropoff_latitude": 23.7, "dropoff_longitude": 90.3},
+                               principal=principal(RIDER_A), backend=backend())
+    assert result["error"] == "bad_request"
+
+
+async def test_run_tool_reports_a_failed_tool_as_not_ok():
+    _, record = await run_tool("lookup_trip_status", {"trip_id": ""},
+                               principal=principal(RIDER_A), backend=backend())
+    assert record.ok is False and record.name == "lookup_trip_status"

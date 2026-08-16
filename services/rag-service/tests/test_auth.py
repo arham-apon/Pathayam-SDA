@@ -167,3 +167,119 @@ async def test_jwks_is_cached_for_five_minutes():
 def test_principal_role_check_is_case_insensitive():
     assert Principal(user_id=RIDER, roles=["admin"]).has_role("ADMIN")
     assert not Principal(user_id=RIDER, roles=["RIDER"]).has_role("ADMIN")
+
+
+# --------------------------------------------------------------------------- jwks mode
+
+@pytest.fixture
+def jwks_mode(monkeypatch, signing):
+    _, public_jwks = signing
+    monkeypatch.setattr(auth, "get_settings", lambda: Settings(pathayam_security_mode="jwks"))
+    auth.reset_jwks_cache()
+
+    async def fake_fetch(settings, *, now=None):
+        return public_jwks
+
+    monkeypatch.setattr(auth, "fetch_jwks", fake_fetch)
+    yield
+    auth.reset_jwks_cache()
+
+
+async def test_jwks_mode_accepts_a_bearer_token_end_to_end(jwks_mode, signing):
+    private_pem, _ = signing
+    principal = await current_principal(
+        make_request(Authorization=f"Bearer {token_for(private_pem)}"))
+    assert principal.user_id == RIDER
+    # Forwarded, so the backend's own ownership check runs on the caller's credentials.
+    assert principal.token is not None
+
+
+async def test_jwks_mode_without_an_authorization_header_is_401(jwks_mode):
+    with pytest.raises(ApiError) as caught:
+        await current_principal(make_request())
+    assert caught.value.status == 401
+
+
+@pytest.mark.parametrize("header", ["", "Basic abc", "Bearer", "bearer   "])
+async def test_a_header_that_is_not_a_bearer_token_is_401(jwks_mode, header):
+    with pytest.raises(ApiError) as caught:
+        await current_principal(make_request(Authorization=header))
+    assert caught.value.status == 401
+
+
+async def test_the_scheme_is_matched_case_insensitively(jwks_mode, signing):
+    private_pem, _ = signing
+    principal = await current_principal(
+        make_request(Authorization=f"BEARER {token_for(private_pem)}"))
+    assert principal.user_id == RIDER
+
+
+async def test_an_unreachable_identity_service_is_503_not_401(monkeypatch, signing):
+    """401 would tell the user their session expired, and they would sign in again into
+    the same failure. 503 says what is actually wrong."""
+    monkeypatch.setattr(auth, "get_settings", lambda: Settings(pathayam_security_mode="jwks"))
+    auth.reset_jwks_cache()
+
+    async def explode(settings, *, now=None):
+        raise httpx.ConnectError("identity service is down")
+
+    monkeypatch.setattr(auth, "fetch_jwks", explode)
+    with pytest.raises(ApiError) as caught:
+        await current_principal(make_request(Authorization=f"Bearer {token_for(signing[0])}"))
+    assert caught.value.status == 503
+    auth.reset_jwks_cache()
+
+
+def test_a_token_with_no_subject_is_rejected(signing):
+    private_pem, public_jwks = signing
+    with pytest.raises(ApiError) as caught:
+        decode_access_token(token_for(private_pem, sub=""), public_jwks, Settings())
+    assert caught.value.status == 401
+
+
+def test_a_subject_that_is_not_a_uuid_is_rejected(signing):
+    private_pem, public_jwks = signing
+    with pytest.raises(ApiError) as caught:
+        decode_access_token(token_for(private_pem, sub="not-a-uuid"), public_jwks, Settings())
+    assert caught.value.status == 401
+
+
+def test_a_token_with_no_roles_claim_yields_an_empty_role_list(signing):
+    private_pem, public_jwks = signing
+    principal = decode_access_token(token_for(private_pem, roles=None), public_jwks, Settings())
+    assert principal.roles == []
+
+
+async def test_require_admin_in_jwks_mode_reads_the_roles_from_the_token(jwks_mode, signing):
+    private_pem, _ = signing
+    principal = await require_admin(
+        make_request(Authorization=f"Bearer {token_for(private_pem, roles=['ADMIN'])}"))
+    assert principal.has_role("admin")
+
+    with pytest.raises(ApiError) as caught:
+        await require_admin(make_request(Authorization=f"Bearer {token_for(private_pem)}"))
+    assert caught.value.status == 403
+
+
+async def test_a_failed_jwks_fetch_is_not_cached(monkeypatch, signing):
+    """Caching a failure would keep every request failing for five minutes after the
+    identity service came back."""
+    _, public_jwks = signing
+    auth.reset_jwks_cache()
+    attempts = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        attempts["n"] += 1
+        return httpx.Response(500 if attempts["n"] == 1 else 200, json=public_jwks)
+
+    transport = httpx.MockTransport(handler)
+    original = httpx.AsyncClient
+
+    def patched(*args, **kwargs):
+        return original(*args, **{**kwargs, "transport": transport})
+
+    monkeypatch.setattr(httpx, "AsyncClient", patched)
+    with pytest.raises(httpx.HTTPStatusError):
+        await fetch_jwks(Settings())
+    assert await fetch_jwks(Settings()) == public_jwks
+    auth.reset_jwks_cache()

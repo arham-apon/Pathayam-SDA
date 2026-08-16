@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import func, select, text
 
 from app.chunking import chunk_document
-from app.db import Chunk, Document
+from app.db import Chunk, Document, IngestRun
 from app.embeddings import embed_query, embed_texts
 from app.ingest import corpus_dir, ingest_corpus, index_trip, upsert_document, write_chunks
 from app.retrieval import (SIMILARITY_FLOOR, keyword_search, retrieve, to_vector_literal,
@@ -287,3 +287,73 @@ def test_chunk_positions_are_unique_per_document(session):
     indices = list(session.scalars(select(Chunk.chunk_index)
                                    .where(Chunk.document_id == document.id)))
     assert len(indices) == len(set(indices)) == len(chunk_document(body))
+
+
+# --------------------------------------------------------------------------- ingest edges
+
+def test_a_document_with_no_h1_falls_back_to_the_filename(session, tmp_path):
+    (tmp_path / "no-heading.md").write_text("Just a paragraph with no heading at all.\n",
+                                            encoding="utf-8")
+    ingest_corpus(session, tmp_path)
+    document = session.scalar(select(Document).where(Document.source == "corpus/no-heading.md"))
+    assert document.title == "no-heading"
+
+
+def test_an_empty_document_is_recorded_but_writes_no_chunks(session, tmp_path):
+    """A file that chunks to nothing must not leave a document with zero chunks *and*
+    a claimed chunk count — the health endpoint would then disagree with the index."""
+    (tmp_path / "blank.md").write_text("   \n\n\t\n", encoding="utf-8")
+    result = ingest_corpus(session, tmp_path)
+    assert result.status == "SUCCEEDED"
+    assert result.documents_changed == 1 and result.chunks_written == 0
+
+
+def test_a_missing_corpus_directory_is_a_succeeded_run_over_zero_documents(session, tmp_path):
+    result = ingest_corpus(session, tmp_path / "does-not-exist")
+    assert result.status == "SUCCEEDED" and result.documents_seen == 0
+
+
+def test_a_failing_ingest_records_the_failure_on_the_run_row(session, tmp_path, monkeypatch):
+    """The run row is the audit trail. A crash that leaves it RUNNING forever is worse
+    than the crash."""
+    from app import ingest as ingest_module
+
+    (tmp_path / "doc.md").write_text("# Title\n\nSome body text worth chunking.\n", encoding="utf-8")
+
+    def explode(*args, **kwargs):
+        raise RuntimeError("the embedding model fell over")
+
+    monkeypatch.setattr(ingest_module, "write_chunks", explode)
+    result = ingest_corpus(session, tmp_path)
+
+    assert result.status == "FAILED"
+    assert "fell over" in result.error
+    run = session.get(IngestRun, uuid.UUID(result.run_id))
+    assert run.status == "FAILED" and run.finished_at is not None
+    assert "fell over" in run.error
+
+
+def test_indexing_the_same_trip_twice_writes_chunks_only_once(session, rider_a):
+    trip = {"tripId": "aaaaaaaa-0000-4000-8000-000000000042", "status": "PAID",
+            "vehicleType": "CAR", "pickupAddress": "Gulshan 2 Circle",
+            "dropoffAddress": "Banani 11", "distanceKm": 6.4, "durationMinutes": 22,
+            "fare": "234.80", "completedAt": "2026-08-01T10:00:00.000Z"}
+    owner = uuid.UUID(rider_a.user_id)
+    assert index_trip(session, trip, owner) >= 1
+    assert index_trip(session, trip, owner) == 0
+
+
+def test_a_trip_with_almost_no_fields_still_indexes(session, rider_a):
+    """The seed script forwards whatever the trip service returned. A missing field must
+    not take the ingest down."""
+    assert index_trip(session, {"tripId": "aaaaaaaa-0000-4000-8000-000000000043"},
+                      uuid.UUID(rider_a.user_id)) >= 1
+
+
+# --------------------------------------------------------------------------- engine wiring
+
+def test_session_scope_yields_a_working_session_and_closes_it(engine):
+    from app.db import session_scope
+
+    sessions = list(session_scope())
+    assert sessions and sessions[0].scalar(select(func.count()).select_from(Document)) is not None
