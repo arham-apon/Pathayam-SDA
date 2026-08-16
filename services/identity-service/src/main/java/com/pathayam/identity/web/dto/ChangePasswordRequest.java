@@ -1,0 +1,31 @@
+package com.pathayam.identity.web.dto;
+
+import static com.pathayam.identity.web.dto.RegisterRequest.ValidPassword;
+
+import jakarta.validation.constraints.NotBlank;
+
+public class ChangePasswordRequest {
+
+    @NotBlank
+    private String currentPassword;
+
+    @NotBlank
+    @ValidPassword
+    private String newPassword;
+
+    public String getCurrentPassword() {
+        return currentPassword;
+    }
+
+    public void setCurrentPassword(String currentPassword) {
+        this.currentPassword = currentPassword;
+    }
+
+    public String getNewPassword() {
+        return newPassword;
+    }
+
+    public void setNewPassword(String newPassword) {
+        this.newPassword = newPassword;
+    }
+}
