@@ -44,7 +44,12 @@ export default defineConfig({
       url: "http://localhost:3000/login",
       reuseExistingServer: !process.env.CI,
       timeout: 120_000,
-      env: { NEXT_PUBLIC_API_BASE: "http://localhost:8090" },
+      env: {
+        NEXT_PUBLIC_API_BASE: "http://localhost:8090",
+        // The mock backend has no /assistant routes. The assistant spec intercepts the
+        // request anyway, but pointing it at the real service keeps the URL honest.
+        NEXT_PUBLIC_ASSISTANT_BASE: "http://localhost:8000",
+      },
     },
   ],
 });

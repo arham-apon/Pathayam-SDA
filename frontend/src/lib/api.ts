@@ -15,6 +15,14 @@ import { errorEnvelope, loginResponse } from "./schemas";
 
 export const API_BASE = process.env.NEXT_PUBLIC_API_BASE ?? "http://localhost:8090";
 
+/**
+ * The assistant lives behind the same gateway after integration, so this defaults to
+ * API_BASE and nothing has to change then. Running Package D on its own, the mock
+ * backend has no /assistant routes at all — point this at the RAG service (:8000)
+ * instead, or the chat drawer 404s with no way to tell why.
+ */
+export const ASSISTANT_BASE = process.env.NEXT_PUBLIC_ASSISTANT_BASE || API_BASE;
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,

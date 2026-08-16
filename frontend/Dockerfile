@@ -13,6 +13,10 @@ COPY . .
 # switching the mock for the gateway means rebuilding this image with a new value.
 ARG NEXT_PUBLIC_API_BASE=http://localhost:8080
 ENV NEXT_PUBLIC_API_BASE=$NEXT_PUBLIC_API_BASE
+# Empty means "same host as the API". Set it when the gateway is not in front of the
+# RAG service — running Package D alone, that is http://localhost:8000.
+ARG NEXT_PUBLIC_ASSISTANT_BASE=
+ENV NEXT_PUBLIC_ASSISTANT_BASE=$NEXT_PUBLIC_ASSISTANT_BASE
 RUN npm run build
 
 FROM node:20-alpine AS runner

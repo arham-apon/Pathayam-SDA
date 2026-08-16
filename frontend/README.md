@@ -13,10 +13,15 @@ for the mock, `http://localhost:8080` for the gateway after integration. No othe
 builds a base URL. It is inlined into the client bundle at build time, so the Docker
 image takes it as a build argument rather than a runtime variable.
 
+`NEXT_PUBLIC_ASSISTANT_BASE` is where the `/assistant` routes live. It defaults to
+`NEXT_PUBLIC_API_BASE`, which is right once the gateway fronts the RAG service. Running
+Package D on its own, the mock backend has no `/assistant` routes at all, so point it at
+the RAG service directly (`http://localhost:8000`) or the chat drawer 404s.
+
 ## Tests
 
 ```bash
-npm test          # 60 Vitest + Testing Library tests
+npm test          # 137 Vitest + Testing Library tests
 npm run e2e       # 12 Playwright tests, desktop and mobile
 npm run build     # production build, must be clean
 npm run typecheck
@@ -28,9 +33,9 @@ accepting an offer consumes it, so without the reset the tests would depend on t
 they run in.
 
 The assistant e2e test serves a canned SSE response through `page.route` rather than
-calling the RAG service. The service needs an `ANTHROPIC_API_KEY` and costs money per
-call; everything downstream of the wire — frame parsing, the reducer, the citation chips
-— is the real code path in a real browser.
+calling the RAG service. The service needs an LLM API key and costs money per call;
+everything downstream of the wire — frame parsing, the reducer, the citation chips — is
+the real code path in a real browser.
 
 ## Design notes
 

@@ -8,7 +8,7 @@
  * connection.
  */
 import type { Citation } from "./schemas";
-import { API_BASE } from "./api";
+import { ASSISTANT_BASE } from "./api";
 import { getAccessToken, getSession } from "./auth";
 
 export type ChatStatus = "idle" | "streaming" | "done" | "error";
@@ -137,7 +137,7 @@ export type StreamOptions = {
 export async function streamChat({ message, conversationId, signal, onEvent }: StreamOptions): Promise<void> {
   const session = getSession();
   try {
-    const response = await fetch(`${API_BASE}/assistant/chat/stream`, {
+    const response = await fetch(`${ASSISTANT_BASE}/assistant/chat/stream`, {
       method: "POST",
       signal,
       headers: {
