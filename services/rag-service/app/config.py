@@ -16,7 +16,11 @@ class Settings(BaseSettings):
     # Fallback provider, used when ANTHROPIC_API_KEY is not set. Groq speaks the OpenAI
     # chat-completions shape; app/llm.py translates.
     groq_api_key: str = ""
-    groq_model: str = "llama-3.3-70b-versatile"
+    # The free tier caps tokens per day *per model*, so the default is a model with a
+    # budget the demo does not exhaust in an afternoon. llama-3.3-70b-versatile answers
+    # just as well and is a one-variable swap; llama-3.1-8b-instant is not — it invents
+    # tool names that were never offered, which the backend rejects outright.
+    groq_model: str = "openai/gpt-oss-120b"
     groq_base_url: str = "https://api.groq.com/openai/v1"
     groq_timeout_seconds: float = 120.0
     groq_max_tokens: int = 4096

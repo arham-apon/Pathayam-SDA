@@ -16,9 +16,30 @@ cp .env.example .env                                   # then fill in an LLM key
 One of `ANTHROPIC_API_KEY` or `GROQ_API_KEY` is required; the service refuses to start
 without either, naming both. Anthropic is used when its key is set. Groq speaks the
 OpenAI chat-completions shape rather than the Messages API, so `app/llm.py` translates
-requests and responses and the generator keeps one client contract. Comma-separate
-several Groq keys — the free tier caps tokens per minute per key and the client rotates
-to the next one on a 429 rather than failing the turn.
+requests and responses and the generator keeps one client contract.
+
+### Groq free-tier limits
+
+They are the one thing that bites during a demo, so they are worth knowing:
+
+| Limit | Where it applies | What the client does |
+|---|---|---|
+| Tokens per minute | per key, per model | rotates to the next key, then waits out the server's `retry-after` |
+| Tokens per day | per key, per model | rotates; a spent key stays spent until the window rolls |
+| Unparseable tool call (400) | per request | retries — sampling produced it, so the next attempt usually works |
+| Dropped connection | per request | retries |
+
+A chat turn costs roughly 2 000 input tokens, and the per-minute ceiling on the free tier
+is 12 000, so about six turns a minute per key. `GROQ_API_KEY` is comma-separated: keys
+from different organisations have independent budgets and the client walks the list on a
+429. Past that the request is a 503 with the provider's own message in the log.
+
+`GROQ_RETRY_PAUSE_SECONDS` (default 4) caps how long a request will sit waiting for a
+window to clear. Raising it rescues more turns at the cost of a slower one.
+
+`GROQ_MODEL` defaults to `openai/gpt-oss-120b`, which has daily headroom the demo does
+not exhaust. `llama-3.3-70b-versatile` answers as well and is a one-variable swap;
+`llama-3.1-8b-instant` is not — it invents tool names that were never offered.
 
 Three processes, in this order:
 

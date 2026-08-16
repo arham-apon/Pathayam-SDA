@@ -29,10 +29,12 @@ from app.config import get_settings
 # next key or a short pause clears it.
 RETRYABLE_STATUS = frozenset({408, 429, 500, 502, 503, 504})
 
-# Groq answers 400 when the model emits a tool call it cannot parse, rather than
-# returning the malformed call. Sampling is what produced it, so the same request usually
-# succeeds on the next attempt — a retry is the whole fix.
-TOOL_FAILURE_MARKERS = ("tool_use_failed", "Failed to call a function")
+# Groq answers 400 when the model emits a tool call it cannot parse, or invents a tool
+# name that was not offered, rather than returning the malformed call. Sampling is what
+# produced it, so the same request usually succeeds on the next attempt — a retry is the
+# whole fix. Three separate wordings, because the message differs by failure mode.
+TOOL_FAILURE_MARKERS = ("tool_use_failed", "Failed to call a function",
+                        "tool call validation failed")
 
 
 def is_retryable(status: int, body: str) -> bool:
@@ -246,8 +248,8 @@ class GroqClient:
         return [(key, index % len(self.api_keys) == 0 and index > 0, index == len(rotation) - 1)
                 for index, key in enumerate(rotation)]
 
-    async def pause(self, response: httpx.Response) -> None:
-        after = response.headers.get("retry-after")
+    async def pause(self, response: httpx.Response | None = None) -> None:
+        after = response.headers.get("retry-after") if response is not None else None
         try:
             seconds = min(float(after), self.retry_pause) if after else self.retry_pause
         except ValueError:
@@ -288,9 +290,17 @@ class _Messages:
         async with client.http() as http:
             refused: httpx.Response | None = None
             for key, pause_before, is_last in client.attempts():
-                if pause_before and refused is not None:
+                if pause_before:
                     await client.pause(refused)
-                response = await http.post(client.url, headers=client.headers(key), json=body)
+                try:
+                    response = await http.post(client.url, headers=client.headers(key), json=body)
+                except httpx.TransportError as exc:
+                    # A dropped connection is not an answer. Retried like a 5xx, and only
+                    # reported once every attempt has been spent.
+                    if is_last:
+                        raise UpstreamError(f"could not reach {client.url}: {exc}") from None
+                    refused = None
+                    continue
                 if not response.is_success and not is_last \
                         and is_retryable(response.status_code, response.text):
                     refused = response
@@ -321,11 +331,18 @@ class _StreamContext:
         try:
             refused: httpx.Response | None = None
             for key, pause_before, is_last in client.attempts():
-                if pause_before and refused is not None:
+                if pause_before:
                     await client.pause(refused)
                 entered = self._http.stream("POST", client.url, headers=client.headers(key),
                                             json=body)
-                response = await entered.__aenter__()
+                try:
+                    response = await entered.__aenter__()
+                except httpx.TransportError as exc:
+                    # Nothing has been yielded, so the attempt is thrown away whole.
+                    if is_last:
+                        raise UpstreamError(f"could not reach {client.url}: {exc}") from None
+                    refused = None
+                    continue
                 if not response.is_success:
                     # The body is the only place the rejection is explained, and on a
                     # streamed response it has not been read yet.

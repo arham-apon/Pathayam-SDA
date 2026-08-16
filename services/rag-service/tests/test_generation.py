@@ -305,3 +305,34 @@ async def test_one_tiny_live_call_catches_contract_drift():
         "What is the cancellation fee?", [hit()], [], PRINCIPAL)
     assert result.stop_reason in {"end_turn", "max_tokens", "refusal", "max_tool_iterations"}
     assert isinstance(result.answer, str) and result.answer
+
+
+# --------------------------------------------------------------------------- output shape
+
+def test_full_width_citation_brackets_are_normalised_to_ascii():
+    """Some models cite with 【1】 whatever the prompt asks. The contract and the
+    frontend both expect [1], so it is fixed on the way out."""
+    from app.generation import normalise
+    assert normalise("The fee is BDT 50.00 【1】.") == "The fee is BDT 50.00 [1]."
+    assert normalise("〔2〕") == "[2]"
+
+
+def test_normalising_leaves_an_already_correct_answer_alone():
+    from app.generation import normalise
+    assert normalise("The fee is BDT 50.00 [1].") == "The fee is BDT 50.00 [1]."
+    assert normalise("") == ""
+
+
+async def test_the_answer_is_normalised_on_the_non_streaming_path():
+    client = fake_client(response([text_block("The fee is BDT 50.00 【1】.")]))
+    result = await Assistant(client=client).answer("fee?", [hit()], [], PRINCIPAL)
+    assert result.answer == "The fee is BDT 50.00 [1]."
+
+
+async def test_the_answer_is_normalised_token_by_token_on_the_streaming_path():
+    """A one-to-one character map, so applying it per token cannot split a replacement."""
+    client = fake_client(response([text_block("BDT 50.00 【1】.")]))
+    events = [e async for e in Assistant(client=client).stream("fee?", [hit()], [], PRINCIPAL)]
+    streamed = "".join(d["text"] for name, d in events if name == "token")
+    assert "【" not in streamed and "[1]" in streamed
+    assert events[-1][1]["answer"] == streamed

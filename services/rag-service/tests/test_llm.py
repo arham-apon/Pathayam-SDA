@@ -608,3 +608,75 @@ def test_no_key_at_all_names_both_variables(settings):
         build_client()
     assert "ANTHROPIC_API_KEY" in str(caught.value) and "GROQ_API_KEY" in str(caught.value)
     assert missing_key_message() == str(caught.value)
+
+
+@pytest.mark.parametrize("message", [
+    "Failed to call a function. Please adjust your prompt.",
+    "tool call validation failed: attempted to call tool 'x' which was not in request.tools",
+    "tool_use_failed",
+])
+async def test_every_wording_of_a_failed_tool_call_is_retried(message):
+    """Groq words this three different ways depending on how the call failed. Missing one
+    of them turns a retryable blip into a dead chat turn."""
+    handler, keys = responding_in_turn((400, {"error": {"message": message}}),
+                                       (200, completion(content="ok")))
+    await two_key_client(handler).messages.create(**build_request([], max_tokens=100))
+    assert len(keys) == 2
+
+
+# --------------------------------------------------------------------------- transport
+
+def dropping(*, then: tuple[int, dict | bytes] | None = None):
+    """Drops the connection on the first attempt, then answers (or keeps dropping)."""
+    attempts: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        attempts.append(request.headers["Authorization"])
+        if then is None or len(attempts) == 1:
+            raise httpx.RemoteProtocolError("Server disconnected without sending a response.",
+                                            request=request)
+        return _as_response(then[1], then[0])
+
+    return handler, attempts
+
+
+async def test_a_dropped_connection_is_retried_not_reported():
+    """`Server disconnected without sending a response` is not an answer, and it is not
+    a status either — without this the whole chat turn fails on a transport blip."""
+    handler, attempts = dropping(then=(200, completion(content="ok")))
+    message = await two_key_client(handler).messages.create(**build_request([], max_tokens=100))
+    assert len(attempts) == 2
+    assert message.content == [TextBlock(text="ok")]
+
+
+async def test_a_persistent_transport_failure_surfaces_after_every_attempt():
+    handler, attempts = dropping()
+    client = two_key_client(handler)
+    with pytest.raises(UpstreamError, match="could not reach"):
+        await client.messages.create(**build_request([], max_tokens=100))
+    assert len(attempts) == len(client.api_keys) * client.retry_passes
+
+
+async def test_streaming_retries_a_dropped_connection_too():
+    handler, attempts = dropping(then=(200, sse(delta(content="ok"), delta(finish="stop"))))
+    chunks, _ = await collect(two_key_client(handler))
+    assert len(attempts) == 2 and chunks == ["ok"]
+
+
+async def test_a_persistent_transport_failure_on_the_stream_surfaces():
+    handler, _ = dropping()
+    with pytest.raises(UpstreamError, match="could not reach"):
+        await collect(two_key_client(handler))
+
+
+async def test_a_timeout_is_retried_like_any_other_transport_failure():
+    attempts: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        attempts.append("x")
+        if len(attempts) == 1:
+            raise httpx.ReadTimeout("timed out", request=request)
+        return _as_response(completion(content="ok"), 200)
+
+    await two_key_client(handler).messages.create(**build_request([], max_tokens=100))
+    assert len(attempts) == 2
