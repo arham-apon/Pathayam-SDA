@@ -87,7 +87,24 @@ services:
 
   # ----------------------------------------------------------------- package D
 
+  # Stands in for packages A, B and C until they land. Same image as the RAG service —
+  # mock_backend.py is already inside it — so this costs nothing extra to build. The
+  # image's own HEALTHCHECK probes port 8000, so it is overridden here.
+  mock-backend:
+    image: pathayam-rag-service
+    build:
+      context: ./services/rag-service
+    command: ["uvicorn", "mock_backend:app", "--host", "0.0.0.0", "--port", "8090"]
+    ports: ["8090:8090"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8090/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+
   rag-service:
+    image: pathayam-rag-service
     build:
       context: ./services/rag-service
     ports: ["8000:8000"]
@@ -98,12 +115,13 @@ services:
       # jwks once the identity service is up; dev while running Package D alone.
       PATHAYAM_SECURITY_MODE: ${PATHAYAM_SECURITY_MODE:-dev}
       JWKS_URI: http://gateway:8080/auth/.well-known/jwks.json
-      BACKEND_BASE_URL: ${BACKEND_BASE_URL:-http://gateway:8080}
+      # The mock until the platform profile is up; the gateway after.
+      BACKEND_BASE_URL: ${BACKEND_BASE_URL:-http://mock-backend:8090}
       # One of the two is required; the service checks at startup and names the missing
       # one. Neither is `:?` here, because either alone is a working configuration.
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       GROQ_API_KEY: ${GROQ_API_KEY:-}
-      GROQ_MODEL: ${GROQ_MODEL:-llama-3.3-70b-versatile}
+      GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-120b}
       RAG_RATE_LIMIT_PER_MINUTE: "20"
 
   frontend:
@@ -112,13 +130,14 @@ services:
       args:
         # NEXT_PUBLIC_* is inlined into the client bundle at build time, so this is a
         # build arg rather than a runtime environment variable.
-        NEXT_PUBLIC_API_BASE: ${NEXT_PUBLIC_API_BASE:-http://localhost:8080}
-        # The default `up` has no gateway, so the browser has to reach the RAG service
-        # on its own port. Set this to empty once the gateway fronts /assistant.
+        # The default `up` has no gateway, so the browser talks to the mock and to the
+        # RAG service on their own ports. Point both at :8080 once the gateway is up.
+        NEXT_PUBLIC_API_BASE: ${NEXT_PUBLIC_API_BASE:-http://localhost:8090}
         NEXT_PUBLIC_ASSISTANT_BASE: ${NEXT_PUBLIC_ASSISTANT_BASE-http://localhost:8000}
     ports: ["3000:3000"]
     depends_on:
       rag-service: {condition: service_healthy}
+      mock-backend: {condition: service_healthy}
 
   # ----------------------------------------------------------------- packages A, B, C
 
