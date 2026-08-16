@@ -10,8 +10,15 @@ tools that read the caller's own live data.
 python -m venv .venv && . .venv/Scripts/activate      # Python 3.11
 pip install torch --index-url https://download.pytorch.org/whl/cpu
 pip install -r requirements-dev.txt
-cp .env.example .env                                   # then fill in ANTHROPIC_API_KEY
+cp .env.example .env                                   # then fill in an LLM key
 ```
+
+One of `ANTHROPIC_API_KEY` or `GROQ_API_KEY` is required; the service refuses to start
+without either, naming both. Anthropic is used when its key is set. Groq speaks the
+OpenAI chat-completions shape rather than the Messages API, so `app/llm.py` translates
+requests and responses and the generator keeps one client contract. Comma-separate
+several Groq keys — the free tier caps tokens per minute per key and the client rotates
+to the next one on a 429 rather than failing the turn.
 
 Three processes, in this order:
 
@@ -33,9 +40,9 @@ docker compose up -d --build
 ### Tests
 
 ```bash
-pytest                       # 168 tests
+pytest                       # 306 tests
 pytest -m "not integration"  # skips the ones that need Docker
-pytest --cov=app             # 95% on app/
+pytest --cov=app             # 99% on app/
 ```
 
 The integration tests start a real `pgvector/pgvector:pg16` through Testcontainers.
@@ -43,8 +50,8 @@ SQLite cannot stand in: the HNSW index, the generated `tsvector` column and the
 `COALESCE` unique index are the things under test. Without Docker they skip rather than
 silently pass.
 
-One live test hits the real Claude API and is skipped unless `ANTHROPIC_API_KEY` is set
-(`pytest -m live`). It asserts only that `stop_reason` is valid, so a contract change is
+Two live tests hit whichever provider is configured and skip when neither key is set
+(`pytest -m live`). They assert only that `stop_reason` is valid, so a contract change is
 eventually caught without making the suite cost money or flake.
 
 ## Design notes

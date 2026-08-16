@@ -23,9 +23,8 @@ from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-import anthropic
-
 from app.auth import Principal
+from app.llm import build_client
 from app.retrieval import Hit
 from app.tools import MAX_TOOL_ITERATIONS, TOOLS, BackendClient, ToolCallRecord, run_tool
 
@@ -178,11 +177,11 @@ async def _execute_tools(blocks: Sequence[Any], principal: Principal,
 
 
 class Assistant:
-    """Wraps the Anthropic client. The client is injected so tests can mock the SDK
-    rather than reach the network."""
+    """Wraps the model client. The client is injected so tests can mock the SDK rather
+    than reach the network; left out, `build_client()` picks the configured provider."""
 
     def __init__(self, client: Any | None = None, backend: BackendClient | None = None):
-        self.client = client if client is not None else anthropic.AsyncAnthropic()
+        self.client = client if client is not None else build_client()
         self.backend = backend
 
     async def answer(self, question: str, hits: Sequence[Hit], history: Sequence[dict[str, Any]],

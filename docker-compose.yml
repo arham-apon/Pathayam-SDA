@@ -99,7 +99,11 @@ services:
       PATHAYAM_SECURITY_MODE: ${PATHAYAM_SECURITY_MODE:-dev}
       JWKS_URI: http://gateway:8080/auth/.well-known/jwks.json
       BACKEND_BASE_URL: ${BACKEND_BASE_URL:-http://gateway:8080}
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?set ANTHROPIC_API_KEY in .env before starting}
+      # One of the two is required; the service checks at startup and names the missing
+      # one. Neither is `:?` here, because either alone is a working configuration.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-llama-3.3-70b-versatile}
       RAG_RATE_LIMIT_PER_MINUTE: "20"
 
   frontend:
@@ -109,6 +113,9 @@ services:
         # NEXT_PUBLIC_* is inlined into the client bundle at build time, so this is a
         # build arg rather than a runtime environment variable.
         NEXT_PUBLIC_API_BASE: ${NEXT_PUBLIC_API_BASE:-http://localhost:8080}
+        # The default `up` has no gateway, so the browser has to reach the RAG service
+        # on its own port. Set this to empty once the gateway fronts /assistant.
+        NEXT_PUBLIC_ASSISTANT_BASE: ${NEXT_PUBLIC_ASSISTANT_BASE-http://localhost:8000}
     ports: ["3000:3000"]
     depends_on:
       rag-service: {condition: service_healthy}

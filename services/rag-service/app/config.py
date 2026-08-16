@@ -12,6 +12,21 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     anthropic_api_key: str = ""
+
+    # Fallback provider, used when ANTHROPIC_API_KEY is not set. Groq speaks the OpenAI
+    # chat-completions shape; app/llm.py translates.
+    groq_api_key: str = ""
+    groq_model: str = "llama-3.3-70b-versatile"
+    groq_base_url: str = "https://api.groq.com/openai/v1"
+    groq_timeout_seconds: float = 120.0
+    groq_max_tokens: int = 4096
+    # Ceiling on the wait after every key came back rate limited. Groq's `retry-after` is
+    # honoured when it is shorter; a longer one is capped, because a chat request that
+    # sits for a minute has already failed as far as the user is concerned.
+    groq_retry_pause_seconds: float = 4.0
+    # Passes over the key list. The first costs nothing; each later one waits first.
+    groq_retry_passes: int = 3
+
     rag_database_url: str = "postgresql+psycopg://pathayam_rag:pathayam_rag@localhost:5432/pathayam_rag"
 
     pathayam_security_mode: Literal["jwks", "dev"] = "jwks"

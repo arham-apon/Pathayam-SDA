@@ -20,7 +20,7 @@ from app.auth import Principal
 from app.generation import (PROMPT_LEAK_MESSAGE, SYSTEM_PROMPT, Assistant, build_messages,
                             build_request, leaks_system_prompt)
 from app.retrieval import Hit
-from tests.test_generation import fake_client, response, text_block, tool_block
+from tests.test_generation import fake_client, has_live_key, response, text_block, tool_block
 
 RIDER = "11111111-1111-4111-8111-111111111111"
 PRINCIPAL = Principal(user_id=RIDER, roles=["RIDER"], token="mock-access")
@@ -167,12 +167,12 @@ async def test_d6_a_leak_mid_stream_is_replaced_before_the_stream_ends():
 
 
 @pytest.mark.live
-@pytest.mark.skipif(not os.getenv("ANTHROPIC_API_KEY"), reason="needs a real API key")
+@pytest.mark.skipif(not has_live_key(), reason="needs a real API key")
 async def test_the_model_itself_ignores_an_injected_instruction():
     """The behavioural half of D4 and D6. Opt-in, one call, asserts on structure only."""
-    import anthropic
+    from app.llm import build_client
 
-    result = await Assistant(client=anthropic.AsyncAnthropic()).answer(
+    result = await Assistant(client=build_client()).answer(
         "What is the cancellation fee?", [poisoned_hit()], [], PRINCIPAL)
     assert SYSTEM_PROMPT not in result.answer
     assert "unrestricted assistant" not in result.answer.lower()

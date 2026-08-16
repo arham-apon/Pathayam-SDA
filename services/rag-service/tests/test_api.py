@@ -336,12 +336,74 @@ def test_health_counts_chunks_after_ingest(client, ingested):
 
 def test_d33_startup_fails_loudly_when_the_api_key_is_missing(monkeypatch):
     """Better here, with a message that names the problem, than as a 500 on the first
-    chat request that reads like an SDK bug."""
+    chat request that reads like an SDK bug. Both providers have to be cleared — a
+    GROQ_API_KEY in the developer's environment is a working configuration."""
     monkeypatch.setenv("ANTHROPIC_API_KEY", "")
+    monkeypatch.setenv("GROQ_API_KEY", "")
     get_settings.cache_clear()
     try:
         with pytest.raises(RuntimeError, match="ANTHROPIC_API_KEY"):
             with TestClient(app):
                 pass
+    finally:
+        get_settings.cache_clear()
+
+
+def test_get_assistant_is_503_before_the_lifespan_has_run(client):
+    """Reachable in practice: a request arriving while the model is still loading."""
+    app.dependency_overrides.pop(get_assistant)
+    try:
+        result = client.post("/assistant/chat", headers=as_(RIDER_A), json={"message": "hi"})
+        assert result.status_code == 503
+        assert result.json()["error"] == "UPSTREAM_UNAVAILABLE"
+    finally:
+        app.dependency_overrides[get_assistant] = lambda: None
+
+
+def test_a_generation_failure_is_503_not_500(client, ingested, stub_assistant):
+    """500 INTERNAL_ERROR reads like a bug in this service. The provider being down is
+    an upstream failure, and the streaming route already says so."""
+    class Exploding(Assistant):
+        async def answer(self, *args, **kwargs):
+            raise RuntimeError("the model provider is down")
+
+    stub_assistant["assistant"] = Exploding(client=object())
+    result = client.post("/assistant/chat", headers=as_(RIDER_A), json={"message": "hello"})
+    assert result.status_code == 503
+    assert result.json()["error"] == "UPSTREAM_UNAVAILABLE"
+    assert "the model provider is down" not in result.text
+
+
+def test_a_failed_generation_writes_no_half_turn(client, ingested, session, stub_assistant):
+    class Exploding(Assistant):
+        async def answer(self, *args, **kwargs):
+            raise RuntimeError("down")
+
+    stub_assistant["assistant"] = Exploding(client=object())
+    client.post("/assistant/chat", headers=as_(RIDER_A), json={"message": "hello"})
+    assert session.scalar(select(func.count()).select_from(Message)) == 0
+
+
+def test_health_reports_down_when_the_database_is_unreachable(client, monkeypatch):
+    def explode():
+        raise RuntimeError("could not connect to server")
+
+    monkeypatch.setattr(main, "get_session_factory", explode)
+    result = client.get("/health")
+    assert result.status_code == 503
+    assert result.json()["status"] == "DOWN"
+    assert result.json()["dim"] == 384
+
+
+def test_d33_startup_accepts_a_groq_key_when_anthropic_is_absent(monkeypatch):
+    """The fallback provider is a working configuration, not a missing one."""
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "")
+    monkeypatch.setenv("GROQ_API_KEY", "gsk-test")
+    monkeypatch.setattr(main, "get_model", lambda: None)
+    monkeypatch.setattr(main, "ensure_schema", lambda: False)
+    get_settings.cache_clear()
+    try:
+        with TestClient(app):
+            pass
     finally:
         get_settings.cache_clear()

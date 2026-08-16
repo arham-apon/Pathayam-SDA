@@ -30,6 +30,7 @@ from app.embeddings import EMBED_DIM, MODEL_NAME, embed_query, get_model
 from app.errors import ApiError, install_error_handlers
 from app.generation import Assistant, build_citations
 from app.ingest import index_trip, ingest_corpus
+from app.llm import missing_key_message
 from app.ratelimit import RateLimiter
 from app.retrieval import fuse, keyword_search, retrieve, vector_search
 from app.tools import BackendClient
@@ -43,12 +44,10 @@ limiter = RateLimiter(get_settings().rag_rate_limit_per_minute)
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
-    if not settings.anthropic_api_key:
+    if not (settings.anthropic_api_key or settings.groq_api_key):
         # Fail here with a message that names the problem, rather than as a 500 on the
         # first chat request that reads like an SDK bug.
-        raise RuntimeError(
-            "ANTHROPIC_API_KEY is not set. Copy .env.example to .env and fill it in; "
-            "the service cannot generate answers without it.")
+        raise RuntimeError(missing_key_message())
     get_model()  # loads the singleton and asserts the 384-dimension contract
     # The container starts against an empty database on a fresh volume, and nothing else
     # runs the DDL. Applying it here keeps `docker compose up` a single step; it is a
@@ -185,7 +184,14 @@ async def chat(body: ChatRequest, principal: Principal = Depends(current_princip
     history = load_history(session, conversation)
     hits = await retrieve_hits(session, body.message, principal.user_id)
 
-    result = await assistant.answer(body.message, hits, history, principal)
+    try:
+        result = await assistant.answer(body.message, hits, history, principal)
+    except Exception:
+        # The streaming route already reports this as an `error` frame; without this the
+        # non-streaming one returns 500 INTERNAL_ERROR, which reads like a bug in this
+        # service rather than the model provider being down.
+        logging.getLogger("uvicorn.error").exception("Generation failed")
+        raise ApiError(503, "The assistant is temporarily unavailable") from None
     usage = {"inputTokens": result.input_tokens, "outputTokens": result.output_tokens,
              "cacheReadInputTokens": result.cache_read_input_tokens, "latencyMs": result.latency_ms}
     tool_calls = [{"name": r.name, "durationMs": r.duration_ms, "ok": r.ok} for r in result.tool_calls]
@@ -225,6 +231,9 @@ async def chat_stream(body: ChatRequest, principal: Principal = Depends(current_
                     usage, tool_calls = data["usage"], data["toolCalls"]
                 yield sse(event, data)
         except Exception:
+            # Logged, not just reported: the client gets one opaque frame, and without
+            # this the cause of a failed stream is nowhere at all.
+            logging.getLogger("uvicorn.error").exception("Streaming generation failed")
             yield sse("error", {"error": "UPSTREAM_UNAVAILABLE",
                                 "message": "The assistant is temporarily unavailable"})
         finally:

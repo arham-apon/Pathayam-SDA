@@ -17,6 +17,14 @@ RIDER = "11111111-1111-4111-8111-111111111111"
 PRINCIPAL = Principal(user_id=RIDER, roles=["RIDER"], token="mock-access")
 
 
+def has_live_key() -> bool:
+    """Either provider is enough — the live tests assert on structure, not on wording,
+    so they are meaningful against whichever one is configured."""
+    from app.config import get_settings
+    settings = get_settings()
+    return bool(settings.anthropic_api_key or settings.groq_api_key)
+
+
 def hit(chunk_id="c1", title="Cancellation Policy") -> Hit:
     return Hit(chunk_id=chunk_id, content="Cancellation Policy > Fees\nA cancellation fee of "
                                           "BDT 30.00 applies once the driver has arrived.",
@@ -287,13 +295,13 @@ def _stub_backend():
 
 
 @pytest.mark.live
-@pytest.mark.skipif(not os.getenv("ANTHROPIC_API_KEY"), reason="needs a real API key")
+@pytest.mark.skipif(not has_live_key(), reason="needs a real API key")
 async def test_one_tiny_live_call_catches_contract_drift():
     """Opt-in: a single real call so a model contract change is eventually caught,
-    without making CI cost money or flake. Asserts on structure, never on wording."""
-    import anthropic
-    client = anthropic.AsyncAnthropic()
-    result = await Assistant(client=client).answer(
+    without making CI cost money or flake. Asserts on structure, never on wording.
+    Runs against whichever provider is configured."""
+    from app.llm import build_client
+    result = await Assistant(client=build_client()).answer(
         "What is the cancellation fee?", [hit()], [], PRINCIPAL)
     assert result.stop_reason in {"end_turn", "max_tokens", "refusal", "max_tool_iterations"}
     assert isinstance(result.answer, str) and result.answer
