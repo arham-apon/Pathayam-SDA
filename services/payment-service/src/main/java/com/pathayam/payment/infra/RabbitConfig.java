@@ -1,6 +1,9 @@
 package com.pathayam.payment.infra;
 
 import org.springframework.amqp.core.TopicExchange;
+import org.springframework.amqp.rabbit.config.SimpleRabbitListenerContainerFactory;
+import org.springframework.amqp.support.converter.SimpleMessageConverter;
+import org.springframework.boot.autoconfigure.amqp.SimpleRabbitListenerContainerFactoryConfigurer;
 import org.springframework.amqp.support.converter.MessageConverter;
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -39,5 +42,21 @@ public class RabbitConfig {
         t.setMessageConverter(mc);
         t.setMandatory(true);
         return t;
+    }
+
+    /**
+     * The listeners in this service read the raw body and parse it themselves. Left on
+     * the Jackson converter, the adapter honours the producer's __TypeId__ header and
+     * tries to load a class that exists only in the producing service —
+     * ClassNotFoundException: com.pathayam.rider.messaging.EventEnvelope, and every
+     * ride.requested piled up unconsumed.
+     */
+    @Bean
+    SimpleRabbitListenerContainerFactory rabbitListenerContainerFactory(
+            ConnectionFactory cf, SimpleRabbitListenerContainerFactoryConfigurer configurer) {
+        SimpleRabbitListenerContainerFactory factory = new SimpleRabbitListenerContainerFactory();
+        configurer.configure(factory, cf);
+        factory.setMessageConverter(new SimpleMessageConverter());
+        return factory;
     }
 }
