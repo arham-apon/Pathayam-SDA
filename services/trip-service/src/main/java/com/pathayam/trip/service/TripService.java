@@ -222,8 +222,11 @@ public class TripService {
             if (accept) {
                 db.update("insert into trip_route_points(trip_id,latitude,longitude,recorded_at) values(?,?,?,?)",
                         id, lat, lon, at);
+                // Only a point we trusted becomes the anchor for the next measurement.
+                // Advancing on a rejected spike moves the trip to where the bad fix put
+                // it, and the next plausible-looking reading bills the whole way back.
+                prev = Map.of("lat", lat, "lon", lon, "at", at);
             }
-            prev = Map.of("lat", lat, "lon", lon, "at", at);
         }
         db.update("update trips set distance_km=?,version=version+1 where id=?",
                 BigDecimal.valueOf(total).setScale(3, RoundingMode.HALF_UP), id);

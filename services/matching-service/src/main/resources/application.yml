@@ -37,3 +37,12 @@ pathayam:
     weight-distance: 0.60
     weight-rating: 0.25
     weight-acceptance: 0.15
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: never

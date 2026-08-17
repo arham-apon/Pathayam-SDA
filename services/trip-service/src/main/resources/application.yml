@@ -29,3 +29,12 @@ pathayam:
     jwks-uri: ${JWKS_URI:http://localhost:8081/auth/.well-known/jwks.json}
   rabbitmq.exchange: pathayam.events
   rabbitmq.dlx: pathayam.events.dlx
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: never

@@ -26,7 +26,11 @@ export default function RegisterPage() {
     setBusy(true);
     setError(null);
     try {
-      await api.post("/auth/register", form, registered);
+      // The identity service takes `roles` as a non-empty list, not a single `role`.
+      // The mock backend ignores the field entirely, so posting the form as-is worked
+      // in development and 400s against the real gateway.
+      const { role, ...rest } = form;
+      await api.post("/auth/register", { ...rest, roles: [role] }, registered);
       router.replace("/login");
     } catch (caught) {
       setError(caught);

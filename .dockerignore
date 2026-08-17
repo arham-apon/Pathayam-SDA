@@ -1,0 +1,44 @@
+# The four Package A services build with the repository root as their context,
+# because their Dockerfiles need the parent pom. Without this the daemon is sent
+# node_modules, the Python virtualenv and the embedding model cache as well.
+
+.git
+.github
+
+# build output
+**/target
+**/build
+**/node_modules
+**/.next
+**/dist
+**/__pycache__
+**/*.pyc
+**/.venv
+**/venv
+**/.pytest_cache
+**/.coverage
+**/htmlcov
+**/coverage
+**/test-results
+**/playwright-report
+**/.model-cache
+**/*.tsbuildinfo
+
+# nothing in these is needed to build a Java service
+frontend
+services/rag-service
+infra
+scripts
+
+# env & secrets — never bake these into an image
+**/.env
+**/.env.local
+**/*.pem
+**/*.key
+
+# IDE and OS
+.idea
+.vscode
+**/*.iml
+.DS_Store
+Thumbs.db

@@ -172,8 +172,16 @@ public class PaymentService {
                 res.providerRef(), res.reason());
         if (res.success()) {
             db.update("update payments set status='SUCCEEDED',settled_at=now() where id=?", id);
+            // The ledger has to be written here too. charge() writes it on a first-attempt
+            // success; without the same call a payment that succeeds on retry is SUCCEEDED
+            // in the payments table with no entries behind it — the rider is charged, the
+            // driver is never credited, and the books do not balance.
+            ledgerCharge(id, (UUID) p.get("trip_id"), (UUID) p.get("rider_id"),
+                    (UUID) p.get("driver_id"), (BigDecimal) p.get("amount"));
             var x = Map.of("tripId", p.get("trip_id"), "riderId", p.get("rider_id"), "driverId", p.get("driver_id"));
             settled(id, json.read(json.write(x), JsonNode.class), (BigDecimal) p.get("amount"), "SUCCEEDED");
+        } else {
+            db.update("update payments set failure_reason=? where id=?", res.reason(), id);
         }
         return db.queryForMap("select * from payments where id=?", id);
     }
@@ -182,7 +190,18 @@ public class PaymentService {
     public Map<String, Object> refund(UUID id, BigDecimal amount, String reason, UUID admin, String key) {
         if (key == null || key.isBlank()) throw new ApiException(HttpStatus.BAD_REQUEST, "Missing Idempotency-Key");
         var existing = db.queryForList("select response_body,status_code from idempotency_keys where key=?", key);
-        if (!existing.isEmpty()) return json.read(existing.get(0).get("response_body").toString(), Map.class);
+        if (!existing.isEmpty()) {
+            Map<String, Object> stored = json.read(existing.get(0).get("response_body").toString(), Map.class);
+            // A key replayed against a *different* payment is a client bug, not a retry.
+            // Returning the stored body there would answer with somebody else's refund and
+            // look like a success, so it is refused instead.
+            Object storedPayment = stored.get("paymentId");
+            if (storedPayment != null && !storedPayment.toString().equals(id.toString())) {
+                throw new ApiException(HttpStatus.CONFLICT,
+                        "Idempotency-Key was already used for a different payment");
+            }
+            return stored;
+        }
         if (reason == null || reason.length() < 10 || reason.length() > 200)
             throw new ApiException(HttpStatus.BAD_REQUEST, "Reason must be 10..200 chars");
         var p = lock(id);

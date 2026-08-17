@@ -34,3 +34,12 @@ pathayam:
     mock:
       failure-rate-percent: ${PATHAYAM_PAYMENT_MOCK_FAILURE:0}
       latency-ms: ${PATHAYAM_PAYMENT_MOCK_LATENCY:50}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: never

@@ -20,11 +20,17 @@ x-java-env: &java-env
   EUREKA_URL: http://eureka:8761/eureka
   RABBITMQ_HOST: rabbitmq
   RABBITMQ_PORT: "5672"
-  RABBITMQ_USERNAME: pathayam
+  # RABBITMQ_USER, not _USERNAME: that is the name every application.yml reads.
+  RABBITMQ_USER: pathayam
   RABBITMQ_PASSWORD: pathayam
   DB_HOST: postgres
   DB_PORT: "5432"
   SPRING_PROFILES_ACTIVE: docker
+  REDIS_HOST: redis
+  # Every service validates access tokens against the identity service JWKS. Unset,
+  # each one defaults to localhost:8081 inside its own container, finds nothing, and
+  # rejects every token as unauthenticated.
+  JWKS_URI: http://identity:8081/auth/.well-known/jwks.json
 
 x-java-health: &java-health
   interval: 15s
@@ -66,15 +72,11 @@ services:
       retries: 15
       start_period: 30s
 
-  # One-shot: declares the exchanges, queues and bindings before any consumer connects.
-  rabbitmq-setup:
-    image: curlimages/curl:8.10.1
-    depends_on:
-      rabbitmq: {condition: service_healthy}
-    volumes:
-      - ./infra/rabbitmq:/infra:ro
-    entrypoint: ["sh", "/infra/setup-exchanges-queues.sh", "rabbitmq", "15672", "pathayam", "pathayam"]
-    restart: "no"
+  # No rabbitmq-setup service. CONTRACTS.md §168: "Exchanges and queues are declared via
+  # Spring @Configuration AMQP beans in each service — not by a broker-side shell script."
+  # infra/rabbitmq/setup-exchanges-queues.sh declared pathayam.events.dlx as a topic
+  # exchange while three services declare it direct; the type clash failed the channel and
+  # their queues were never created. The script is kept for manual inspection only.
 
   redis:
     image: redis:7-alpine
@@ -111,7 +113,7 @@ services:
     depends_on:
       postgres: {condition: service_healthy}
     environment:
-      RAG_DATABASE_URL: postgresql+psycopg://pathayam_rag:pathayam_rag@postgres:5432/pathayam_rag
+      RAG_DATABASE_URL: postgresql+psycopg://rag_user:rag_pass@postgres:5432/pathayam_rag
       # jwks once the identity service is up; dev while running Package D alone.
       PATHAYAM_SECURITY_MODE: ${PATHAYAM_SECURITY_MODE:-dev}
       JWKS_URI: http://gateway:8080/auth/.well-known/jwks.json
@@ -143,7 +145,7 @@ services:
 
   eureka:
     profiles: ["platform"]
-    build: {context: ./services/service-registry}
+    build: {context: ., dockerfile: services/service-registry/Dockerfile}
     ports: ["8761:8761"]
     environment: *java-env
     healthcheck:
@@ -152,7 +154,7 @@ services:
 
   identity:
     profiles: ["platform"]
-    build: {context: ./services/identity-service}
+    build: {context: ., dockerfile: services/identity-service/Dockerfile}
     ports: ["8081:8081"]
     depends_on:
       postgres: {condition: service_healthy}
@@ -160,21 +162,34 @@ services:
       rabbitmq: {condition: service_healthy}
     environment:
       <<: *java-env
-      DB_NAME: pathayam_identity
-      DB_USERNAME: pathayam_identity
-      DB_PASSWORD: pathayam_identity
+      DB_USER: identity_user
+      DB_PASSWORD: identity_pass
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8081/actuator/health"]
       <<: *java-health
 
   gateway:
     profiles: ["platform"]
-    build: {context: ./services/api-gateway}
+    build: {context: ., dockerfile: services/api-gateway/Dockerfile}
     ports: ["8080:8080"]
     depends_on:
       eureka: {condition: service_healthy}
       identity: {condition: service_healthy}
-    environment: *java-env
+    environment:
+      <<: *java-env
+      # Package B and C carry no Eureka client dependency, so five of the nine services
+      # never register and `lb://` cannot resolve them — every proxied route was a 503.
+      # The gateway already exposes a per-route override, and compose DNS resolves the
+      # service names, so routing goes direct until those services register.
+      RIDER_URI: http://rider:8083
+      DRIVER_URI: http://driver:8084
+      DRIVER_WS_URI: ws://driver:8084
+      MATCHING_URI: http://matching:8085
+      TRIP_URI: http://trip:8086
+      PAYMENT_URI: http://payment:8087
+      ASSISTANT_URI: http://rag-service:8000
+      IDENTITY_URI: http://identity:8081
+      NOTIFICATION_URI: http://notification:8082
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8080/actuator/health"]
       <<: *java-health
@@ -182,23 +197,6 @@ services:
   rider:
     profiles: ["platform"]
     build: {context: ./services/rider-service}
-    ports: ["8082:8082"]
-    depends_on:
-      postgres: {condition: service_healthy}
-      eureka: {condition: service_healthy}
-      rabbitmq: {condition: service_healthy}
-    environment:
-      <<: *java-env
-      DB_NAME: pathayam_rider
-      DB_USERNAME: pathayam_rider
-      DB_PASSWORD: pathayam_rider
-    healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://localhost:8082/actuator/health"]
-      <<: *java-health
-
-  driver:
-    profiles: ["platform"]
-    build: {context: ./services/driver-service}
     ports: ["8083:8083"]
     depends_on:
       postgres: {condition: service_healthy}
@@ -206,17 +204,34 @@ services:
       rabbitmq: {condition: service_healthy}
     environment:
       <<: *java-env
-      DB_NAME: pathayam_driver
-      DB_USERNAME: pathayam_driver
-      DB_PASSWORD: pathayam_driver
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/pathayam_rider
+      SPRING_DATASOURCE_USERNAME: rider_user
+      SPRING_DATASOURCE_PASSWORD: rider_pass
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8083/actuator/health"]
+      <<: *java-health
+
+  driver:
+    profiles: ["platform"]
+    build: {context: ./services/driver-service}
+    ports: ["8084:8084"]
+    depends_on:
+      postgres: {condition: service_healthy}
+      eureka: {condition: service_healthy}
+      rabbitmq: {condition: service_healthy}
+    environment:
+      <<: *java-env
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/pathayam_driver
+      SPRING_DATASOURCE_USERNAME: driver_user
+      SPRING_DATASOURCE_PASSWORD: driver_pass
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8084/actuator/health"]
       <<: *java-health
 
   matching:
     profiles: ["platform"]
     build: {context: ./services/matching-service}
-    ports: ["8084:8084"]
+    ports: ["8085:8085"]
     depends_on:
       postgres: {condition: service_healthy}
       eureka: {condition: service_healthy}
@@ -224,34 +239,16 @@ services:
       redis: {condition: service_healthy}
     environment:
       <<: *java-env
-      DB_NAME: pathayam_matching
-      DB_USERNAME: pathayam_matching
-      DB_PASSWORD: pathayam_matching
+      DB_USER: matching_user
+      DB_PASSWORD: matching_pass
       REDIS_HOST: redis
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://localhost:8084/actuator/health"]
+      test: ["CMD", "curl", "-fsS", "http://localhost:8085/actuator/health"]
       <<: *java-health
 
   trip:
     profiles: ["platform"]
     build: {context: ./services/trip-service}
-    ports: ["8085:8085"]
-    depends_on:
-      postgres: {condition: service_healthy}
-      eureka: {condition: service_healthy}
-      rabbitmq: {condition: service_healthy}
-    environment:
-      <<: *java-env
-      DB_NAME: pathayam_trip
-      DB_USERNAME: pathayam_trip
-      DB_PASSWORD: pathayam_trip
-    healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://localhost:8085/actuator/health"]
-      <<: *java-health
-
-  payment:
-    profiles: ["platform"]
-    build: {context: ./services/payment-service}
     ports: ["8086:8086"]
     depends_on:
       postgres: {condition: service_healthy}
@@ -259,16 +256,15 @@ services:
       rabbitmq: {condition: service_healthy}
     environment:
       <<: *java-env
-      DB_NAME: pathayam_payment
-      DB_USERNAME: pathayam_payment
-      DB_PASSWORD: pathayam_payment
+      DB_USER: trip_user
+      DB_PASSWORD: trip_pass
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8086/actuator/health"]
       <<: *java-health
 
-  notification:
+  payment:
     profiles: ["platform"]
-    build: {context: ./services/notification-service}
+    build: {context: ./services/payment-service}
     ports: ["8087:8087"]
     depends_on:
       postgres: {condition: service_healthy}
@@ -276,24 +272,44 @@ services:
       rabbitmq: {condition: service_healthy}
     environment:
       <<: *java-env
-      DB_NAME: pathayam_notification
-      DB_USERNAME: pathayam_notification
-      DB_PASSWORD: pathayam_notification
+      DB_USER: payment_user
+      DB_PASSWORD: payment_pass
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8087/actuator/health"]
       <<: *java-health
 
-  websocket:
+  notification:
     profiles: ["platform"]
-    build: {context: ./services/websocket-service}
-    ports: ["8088:8088"]
+    build: {context: ., dockerfile: services/notification-service/Dockerfile}
+    ports: ["8082:8082"]
     depends_on:
+      postgres: {condition: service_healthy}
       eureka: {condition: service_healthy}
       rabbitmq: {condition: service_healthy}
-    environment: *java-env
+    environment:
+      <<: *java-env
+      DB_USER: notification_user
+      DB_PASSWORD: notification_pass
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://localhost:8088/actuator/health"]
+      test: ["CMD", "curl", "-fsS", "http://localhost:8082/actuator/health"]
       <<: *java-health
+
+  # websocket-service is not written yet — no branch contains services/websocket-service,
+  # so leaving this active makes `--profile platform up` fail on a missing build context
+  # rather than start the nine services that do exist. Package B owns it (PROJECT_PLAN §2,
+  # "WebSocket/STOMP live location streaming"). Uncomment when the directory lands.
+  #
+  # websocket:
+  #   profiles: ["platform"]
+  #   build: {context: ./services/websocket-service}
+  #   ports: ["8088:8088"]
+  #   depends_on:
+  #     eureka: {condition: service_healthy}
+  #     rabbitmq: {condition: service_healthy}
+  #   environment: *java-env
+  #   healthcheck:
+  #     test: ["CMD", "curl", "-fsS", "http://localhost:8088/actuator/health"]
+  #     <<: *java-health
 
 volumes:
   postgres-data:

@@ -19,7 +19,7 @@ public class PaymentQueues {
     }
 
     @Bean
-    Binding b(Queue q, TopicExchange e) {
-        return BindingBuilder.bind(q).to(e).with("pathayam.trip.status.changed");
+    Binding b(Queue q, TopicExchange events) {
+        return BindingBuilder.bind(q).to(events).with("pathayam.trip.status.changed");
     }
 }

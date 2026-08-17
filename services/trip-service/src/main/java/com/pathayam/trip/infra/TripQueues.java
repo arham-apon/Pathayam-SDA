@@ -31,17 +31,17 @@ public class TripQueues {
     }
 
     @Bean
-    Binding bm(Queue matched, TopicExchange e) {
-        return BindingBuilder.bind(matched).to(e).with("pathayam.ride.matched");
+    Binding bm(Queue matched, TopicExchange events) {
+        return BindingBuilder.bind(matched).to(events).with("pathayam.ride.matched");
     }
 
     @Bean
-    Binding bc(Queue cancel, TopicExchange e) {
-        return BindingBuilder.bind(cancel).to(e).with("pathayam.ride.cancelled");
+    Binding bc(Queue cancel, TopicExchange events) {
+        return BindingBuilder.bind(cancel).to(events).with("pathayam.ride.cancelled");
     }
 
     @Bean
-    Binding bp(Queue payment, TopicExchange e) {
-        return BindingBuilder.bind(payment).to(e).with("pathayam.payment.settled");
+    Binding bp(Queue payment, TopicExchange events) {
+        return BindingBuilder.bind(payment).to(events).with("pathayam.payment.settled");
     }
 }

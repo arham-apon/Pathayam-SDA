@@ -72,6 +72,13 @@ public class RideRequestService {
             rideRequestRepository.saveAndFlush(rideRequest);
         } catch (DataIntegrityViolationException e) {
             // uq_one_pending_per_rider caught the race - do not pre-check with a SELECT, which would itself race.
+            // Match on the constraint, though: every integrity violation used to be reported
+            // as a duplicate pending request, so a rider who had simply never created a
+            // profile was told they already had a ride pending.
+            String cause = String.valueOf(e.getMostSpecificCause().getMessage());
+            if (cause.contains("ride_requests_rider_id_fkey")) {
+                throw new NotFoundException("Rider profile not found. Create it with POST /riders/me first");
+            }
             throw new ConflictException("You already have a pending ride request");
         }
 

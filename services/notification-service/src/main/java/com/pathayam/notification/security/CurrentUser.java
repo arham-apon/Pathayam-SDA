@@ -3,6 +3,7 @@ package com.pathayam.notification.security;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Component;
 
 import java.util.UUID;
@@ -20,8 +21,15 @@ public class CurrentUser {
         if (auth == null || !auth.isAuthenticated()) {
             throw new CurrentUserMissingException();
         }
-        String principal = (String) auth.getPrincipal();
-        return UUID.fromString(principal);
+        // In jwks mode the resource server puts a Jwt here, not a String. Casting
+        // straight to String threw ClassCastException on every authenticated request,
+        // so this only ever worked in dev mode, where DevUserFilter sets a String.
+        Object principal = auth.getPrincipal();
+        String subject = principal instanceof Jwt jwt ? jwt.getSubject() : String.valueOf(principal);
+        if (subject == null || subject.isBlank()) {
+            throw new CurrentUserMissingException();
+        }
+        return UUID.fromString(subject);
     }
 
     public boolean hasRole(String role) {

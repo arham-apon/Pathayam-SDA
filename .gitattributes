@@ -1,0 +1,20 @@
+# Anything a Linux container executes or sources must be checked out with LF endings.
+# Without this, a Windows clone gets CRLF and the shell reads `set -eu\r`, which fails as
+# "illegal option -". That is what stopped the RabbitMQ topology from being declared, and
+# with no queues four consumers crash-looped on boot.
+
+*.sh            text eol=lf
+Dockerfile      text eol=lf
+*.sql           text eol=lf
+*.yml           text eol=lf
+*.yaml          text eol=lf
+.dockerignore   text eol=lf
+.gitignore      text eol=lf
+
+# Let git decide for everything else, and never touch binaries.
+*               text=auto
+*.png           binary
+*.jpg           binary
+*.gz            binary
+*.zip           binary
+*.jar           binary

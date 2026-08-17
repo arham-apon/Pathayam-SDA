@@ -94,6 +94,21 @@ class RideRequestServiceTest {
     }
 
     @Test
+    void aRiderWithNoProfileIsNotToldTheyHaveARequestPending() {
+        // The foreign key to riders(id) is the violation when a caller has registered
+        // with the identity service but never created a rider profile. Reporting that as
+        // a duplicate pending request sends them looking for a request that never existed.
+        RideRequestCreateRequest req = requestWith(23.780636, 90.419325, 23.750890, 90.393500);
+        when(rideRequestRepository.saveAndFlush(any())).thenThrow(
+                new DataIntegrityViolationException("insert or update on table \"ride_requests\" violates"
+                        + " foreign key constraint \"ride_requests_rider_id_fkey\""));
+
+        assertThatThrownBy(() -> service.create(UUID.randomUUID(), req))
+                .isInstanceOf(NotFoundException.class)
+                .hasMessageContaining("POST /riders/me");
+    }
+
+    @Test
     void cancelMatchedRequestIsConflictNotCancellation() {
         // edge case B9
         UUID riderId = UUID.randomUUID();

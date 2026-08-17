@@ -31,7 +31,4 @@ public class MatchingListeners {
             throw e;
         }
     }
-
-    @RabbitListener(queues = "pathayam.matching.dispatch")
-    public void noop(Message m) {}
 }

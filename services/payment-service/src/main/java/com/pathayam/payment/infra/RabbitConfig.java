@@ -1,6 +1,5 @@
 package com.pathayam.payment.infra;
 
-import org.springframework.amqp.core.DirectExchange;
 import org.springframework.amqp.core.TopicExchange;
 import org.springframework.amqp.support.converter.MessageConverter;
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
@@ -21,8 +20,12 @@ public class RabbitConfig {
     }
 
     @Bean
-    DirectExchange dlx() {
-        return new DirectExchange(DLX, true, false);
+    TopicExchange dlx() {
+        // Topic, matching rider, driver and notification. A dead-lettered message
+        // keeps its original routing key, and whichever service declares the
+        // exchange first wins — a type clash fails every other service's channel,
+        // which is how three services lost every queue they own.
+        return new TopicExchange(DLX, true, false);
     }
 
     @Bean
