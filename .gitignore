@@ -20,6 +20,7 @@ playwright-report/
 # env & secrets
 .env
 .env.local
+*.local.yml
 *.pem
 *.key
 
@@ -28,12 +29,13 @@ playwright-report/
 .vscode/
 *.iml
 
-# assistant tooling — must never reach the repository
+# assistant tooling — must never reach the repository (Plan §11.4)
 .claude/
 .cursor/
 .aider*
 CLAUDE.md
 *.chatlog
+*.chat.md
 transcripts/
 
 # os

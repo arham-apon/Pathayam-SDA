@@ -1,0 +1,16 @@
+spring:
+  cloud:
+    service-registry:
+      auto-registration:
+        enabled: false
+    discovery:
+      enabled: false
+eureka:
+  client:
+    enabled: false
+    register-with-eureka: false
+    fetch-registry: false
+
+pathayam:
+  security:
+    mode: dev

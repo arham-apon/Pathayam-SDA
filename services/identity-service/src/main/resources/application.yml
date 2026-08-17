@@ -1,0 +1,46 @@
+spring:
+  application:
+    name: identity-service
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:5432/pathayam_identity
+    username: ${DB_USER:identity_user}
+    password: ${DB_PASSWORD:identity_pass}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+    properties:
+      hibernate.jdbc.time_zone: UTC
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+
+server:
+  port: 8081
+  error:
+    include-stacktrace: never
+
+pathayam:
+  security:
+    mode: ${PATHAYAM_SECURITY_MODE:jwks}
+    jwks-uri: ${JWKS_URI:http://localhost:8081/auth/.well-known/jwks.json}
+
+management:
+  endpoints.web.exposure.include: health,info,prometheus
+  endpoint.health.show-details: when-authorized
+
+eureka:
+  client:
+    service-url:
+      defaultZone: ${EUREKA_URL:http://localhost:8761/eureka/}
+    register-with-eureka: true
+    fetch-registry: true
+  instance:
+    prefer-ip-address: true
+    hostname: ${SERVICE_HOSTNAME:localhost}
+    lease-renewal-interval-in-seconds: 10
+    lease-expiration-duration-in-seconds: 30
+
+logging:
+  pattern:
+    level: "%5p [${spring.application.name},%X{correlationId:-}]"

@@ -1,0 +1,202 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: api-gateway
+  cloud:
+    gateway:
+      routes:
+        - id: auth-login
+          uri: ${IDENTITY_URI:lb://identity-service}
+          predicates: [ "Path=/auth/login,/auth/register" ]
+          filters:
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: 1
+                redis-rate-limiter.burstCapacity: 5
+                key-resolver: "#{@ipKeyResolver}"
+            - name: CircuitBreaker
+              args:
+                name: identityCb
+                statusCodes: 500,502,503,504
+                fallbackUri: forward:/fallback/identity
+        - id: identity
+          uri: ${IDENTITY_URI:lb://identity-service}
+          predicates: [ "Path=/auth/**" ]
+          filters:
+            - name: CircuitBreaker
+              args:
+                name: identityCb
+                statusCodes: 500,502,503,504
+                fallbackUri: forward:/fallback/identity
+        - id: rider
+          uri: ${RIDER_URI:lb://rider-service}
+          predicates: [ "Path=/riders/**" ]
+          filters:
+            - "RequireRole=RIDER"
+            - name: CircuitBreaker
+              args:
+                name: riderCb
+                statusCodes: 500,502,503,504
+                fallbackUri: forward:/fallback/rider
+        - id: driver
+          uri: ${DRIVER_URI:lb://driver-service}
+          predicates: [ "Path=/drivers/**" ]
+          filters:
+            - "RequireRole=DRIVER"
+            - name: CircuitBreaker
+              args:
+                name: driverCb
+                statusCodes: 500,502,503,504
+                fallbackUri: forward:/fallback/driver
+        - id: matching
+          uri: ${MATCHING_URI:lb://matching-service}
+          predicates: [ "Path=/matching/**" ]
+          filters:
+            - "RequireRole=ADMIN"
+            - name: CircuitBreaker
+              args:
+                name: matchingCb
+                statusCodes: 500,502,503,504
+                fallbackUri: forward:/fallback/matching
+        - id: trip
+          uri: ${TRIP_URI:lb://trip-service}
+          predicates: [ "Path=/trips/**" ]
+          filters:
+            - "RequireRole=RIDER,DRIVER"
+            - name: CircuitBreaker
+              args:
+                name: tripCb
+                statusCodes: 500,502,503,504
+                fallbackUri: forward:/fallback/trip
+        - id: payment
+          uri: ${PAYMENT_URI:lb://payment-service}
+          predicates: [ "Path=/payments/**" ]
+          filters:
+            - "RequireRole=RIDER,ADMIN"
+            - name: CircuitBreaker
+              args:
+                name: paymentCb
+                statusCodes: 500,502,503,504
+                fallbackUri: forward:/fallback/payment
+        - id: notification
+          uri: ${NOTIFICATION_URI:lb://notification-service}
+          predicates: [ "Path=/notifications/**" ]
+          filters:
+            - name: CircuitBreaker
+              args:
+                name: notificationCb
+                statusCodes: 500,502,503,504
+                fallbackUri: forward:/fallback/notification
+        - id: assistant
+          uri: ${ASSISTANT_URI:lb://rag-service}
+          predicates: [ "Path=/assistant/**" ]
+        - id: driver-ws
+          uri: ${DRIVER_WS_URI:lb:ws://driver-service}
+          predicates: [ "Path=/ws/**" ]
+      globalcors:
+        cors-configurations:
+          '[/**]':
+            allowedOrigins: "${FRONTEND_ORIGIN:http://localhost:3000}"
+            allowedMethods: [GET, POST, PUT, PATCH, DELETE, OPTIONS]
+            allowedHeaders: "*"
+            exposedHeaders: [X-Correlation-Id]
+            allowCredentials: true
+            maxAge: 3600
+      default-filters:
+        - name: RequestRateLimiter
+          args:
+            redis-rate-limiter.replenishRate: 20
+            redis-rate-limiter.burstCapacity: 40
+            key-resolver: "#{@userKeyResolver}"
+
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          jwk-set-uri: ${JWKS_URI:http://localhost:8081/auth/.well-known/jwks.json}
+
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+
+pathayam:
+  security:
+    mode: ${PATHAYAM_SECURITY_MODE:jwks}
+    jwks-uri: ${JWKS_URI:http://localhost:8081/auth/.well-known/jwks.json}
+
+resilience4j:
+  circuitbreaker:
+    instances:
+      riderCb:
+        slidingWindowSize: 20
+        failureRateThreshold: 50
+        waitDurationInOpenState: 10s
+        permittedNumberOfCallsInHalfOpenState: 3
+      driverCb:
+        slidingWindowSize: 20
+        failureRateThreshold: 50
+        waitDurationInOpenState: 10s
+        permittedNumberOfCallsInHalfOpenState: 3
+      identityCb:
+        slidingWindowSize: 20
+        failureRateThreshold: 50
+        waitDurationInOpenState: 10s
+        permittedNumberOfCallsInHalfOpenState: 3
+      notificationCb:
+        slidingWindowSize: 20
+        failureRateThreshold: 50
+        waitDurationInOpenState: 10s
+        permittedNumberOfCallsInHalfOpenState: 3
+      matchingCb:
+        slidingWindowSize: 20
+        failureRateThreshold: 50
+        waitDurationInOpenState: 10s
+        permittedNumberOfCallsInHalfOpenState: 3
+      tripCb:
+        slidingWindowSize: 20
+        failureRateThreshold: 50
+        waitDurationInOpenState: 10s
+        permittedNumberOfCallsInHalfOpenState: 3
+      paymentCb:
+        slidingWindowSize: 20
+        failureRateThreshold: 50
+        waitDurationInOpenState: 10s
+        permittedNumberOfCallsInHalfOpenState: 3
+  timelimiter:
+    instances:
+      riderCb:
+        timeoutDuration: 5s
+      driverCb:
+        timeoutDuration: 5s
+      identityCb:
+        timeoutDuration: 5s
+      notificationCb:
+        timeoutDuration: 5s
+      matchingCb:
+        timeoutDuration: 5s
+      tripCb:
+        timeoutDuration: 5s
+      paymentCb:
+        timeoutDuration: 5s
+
+management:
+  endpoints.web.exposure.include: health,info,prometheus
+
+eureka:
+  client:
+    service-url:
+      defaultZone: ${EUREKA_URL:http://localhost:8761/eureka/}
+    register-with-eureka: true
+    fetch-registry: true
+  instance:
+    prefer-ip-address: true
+    hostname: ${SERVICE_HOSTNAME:localhost}
+    lease-renewal-interval-in-seconds: 10
+    lease-expiration-duration-in-seconds: 30
+
+logging:
+  pattern:
+    level: "%5p [${spring.application.name},%X{correlationId:-}]"
