@@ -1,0 +1,9 @@
+# Created at 2026-08-15T14:58:57.106
+Corrupted channel by directly writing to native stream in forked JVM 1. Stream 'Error occurred during initialization of VM'.
+
+# Created at 2026-08-15T14:58:57.107
+Corrupted channel by directly writing to native stream in forked JVM 1. Stream 'Could not find agent library instrument on the library path, with error: Can't find dependent libraries'.
+
+# Created at 2026-08-15T14:58:57.107
+Corrupted channel by directly writing to native stream in forked JVM 1. Stream 'Module java.instrument may be missing from runtime image.'.
+

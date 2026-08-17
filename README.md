@@ -6,8 +6,8 @@ SWE 4602 — Software Design & Architecture.
 | Document | What it is |
 |---|---|
 | [PROJECT_PLAN.md](PROJECT_PLAN.md) | Architecture, stack, work division, defect analysis of the original proposal, timeline, git rules |
-| [CONTRACTS.md](CONTRACTS.md) | The frozen cross-service contract — ports, JWT, error envelope, Kafka topics and payloads, state machines, fare rules |
-| [abidur_rahman_asig.md](abidur_rahman_asig.md) | **Package A** — Service Registry, API Gateway, Identity, Notification |
+| [CONTRACTS.md](CONTRACTS.md) | The frozen cross-service contract — ports, JWT, error envelope, RabbitMQ routing keys, queues, and payloads, state machines, fare rules |
+| [abidur_rahman_asif.md](abidur_rahman_asif.md) | **Package A** — Service Registry, API Gateway, Identity, Notification |
 | [arham_apon_utsho.md](arham_apon_utsho.md) | **Package B** — Rider, Driver, WebSocket live tracking |
 | [mustain_billah_taj.md](mustain_billah_taj.md) | **Package C** — Matching, Trip, Payment (the saga) |
 | [arham_ibrahim_khan.md](arham_ibrahim_khan.md) | **Package D** — RAG Chatbot, Next.js frontend, integration |

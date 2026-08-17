@@ -1,0 +1,4 @@
+-------------------------------------------------------------------------------
+Test set: com.pathayam.rider.util.GeoUtilsTest
+-------------------------------------------------------------------------------
+Tests run: 5, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.020 s -- in com.pathayam.rider.util.GeoUtilsTest
