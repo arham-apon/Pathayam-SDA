@@ -10,11 +10,24 @@
     <packaging>pom</packaging>
     <name>pathayam-parent</name>
 
+    <!--
+        All nine Java services, so `mvn test` at the root is the whole platform.
+        Packages B and C parent off spring-boot-starter-parent rather than this pom;
+        that is fine for an aggregator, which only needs the module list.
+    -->
     <modules>
+        <!-- Package A -->
         <module>services/service-registry</module>
         <module>services/identity-service</module>
         <module>services/api-gateway</module>
         <module>services/notification-service</module>
+        <!-- Package B -->
+        <module>services/rider-service</module>
+        <module>services/driver-service</module>
+        <!-- Package C -->
+        <module>services/matching-service</module>
+        <module>services/trip-service</module>
+        <module>services/payment-service</module>
     </modules>
 
     <parent>
